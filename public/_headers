@@ -1,0 +1,44 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob: https://commons.wikimedia.org https://upload.wikimedia.org https://thumb.wikimedia.org https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline';
+
+/index.html
+  Cache-Control: no-cache
+/market-v5.js
+  Cache-Control: no-cache
+/market-v5.css
+  Cache-Control: no-cache
+
+/showcase/*
+  Cache-Control: no-cache
+/bosal/*
+  Cache-Control: no-cache
+/chidex/*
+  Cache-Control: no-cache
+/udochukwu/*
+  Cache-Control: no-cache
+
+/market-v6.js
+  Cache-Control: no-cache
+/market-v6.css
+  Cache-Control: no-cache
+/bosal-delivery-v6.js
+  Cache-Control: no-cache
+/bosal-delivery-v6.css
+  Cache-Control: no-cache
+
+/market-v7.js
+  Cache-Control: no-cache
+/market-v7.css
+  Cache-Control: no-cache
+/bosal-delivery-v7.js
+  Cache-Control: no-cache
+/bosal-delivery-v7.css
+  Cache-Control: no-cache
+
+/*
+  Permissions-Policy: camera=(self), geolocation=(self), microphone=()
+/delivery/*
+  Cache-Control: no-cache

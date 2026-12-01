@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import worker from '../worker/index.js';
+const read=p=>readFileSync(p,'utf8');
+const cfg=JSON.parse(read('public/active-client.json'));
+test('complete original BOSAL catalogue',()=>{assert.equal(cfg.offerings.length,211);assert.equal(cfg.offerings.filter(p=>p.section==='store').length,176);assert.equal(cfg.offerings.filter(p=>p.section==='restaurant').length,35);assert.equal(cfg.demoPrices,true)});
+test('standalone password-free store and both departments',()=>{const h=read('public/index.html'),s=read('public/market-v7.js');assert.match(h,/BOSAL Store & Restaurant/);assert.match(h,/department=restaurant/);assert.match(h,/department=supermarket/);assert.doesNotMatch(h,/type="password"|\/chidex\/|\/udochukwu\//);assert.match(s,/const id='bosal'/);assert.match(s,/bosal-demo-basket/);assert.match(s,/location.href='\/delivery\/'/);assert.match(s,/copy-enquiry/);assert.doesNotThrow(()=>new Function(s));assert.equal(read('public/bosal/index.html'),h)});
+test('delivery controls, camera, photo hash, PIN and optional GPS',()=>{const h=read('public/delivery/index.html'),s=read('public/bosal-delivery-v7.js');for(const id of ['open-camera','capture','retake','consent','customer-code','pin','location','complete','save-photo','save-receipt'])assert.ok(h.includes('id="'+id+'"'));for(const name of ['getUserMedia','SHA-256','getCurrentPosition','customerCodeMatched:true','notServerVerified:true','||!pinOK'])assert.ok(s.includes(name),name);assert.doesNotThrow(()=>new Function(s));assert.equal(read('public/bosal/delivery/index.html'),h)});
+test('PhotoSwipe library and licence included',()=>{assert.ok(existsSync('public/vendor/photoswipe/photoswipe.esm.min.js'));assert.match(read('public/vendor/photoswipe/LICENSE'),/MIT License/)});
+test('Worker serves health and delegates public assets',async()=>{const r=await worker.fetch(new Request('https://example.com/api/status'),{});assert.equal((await r.json()).realOrders,false);const asset=await worker.fetch(new Request('https://example.com/'),{ASSETS:{fetch:async()=>new Response('BOSAL')}});assert.equal(await asset.text(),'BOSAL')});

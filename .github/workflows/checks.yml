@@ -1,0 +1,17 @@
+name: BOSAL Store checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm run check
+      - run: npx --yes wrangler@4.161.0 deploy --dry-run --outdir=.wrangler-ci-check
