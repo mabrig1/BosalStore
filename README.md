@@ -13,3 +13,6 @@ Includes the complete Bosal V7 catalogue (176 supermarket items and 35 meals), P
 Connect this repository to a new Cloudflare Worker named `bosalstore` (not `apptest`). Deploy command: `npx wrangler deploy`. No database or secrets needed for the demo. Assign a custom domain separately. Run `npm run check` and `npm run deploy:check` first. Camera and geolocation require HTTPS or localhost and permission.
 
 Source APPTEST remains unchanged. Production use requires secure rider/owner accounts, verified inventory and private order/evidence storage.
+
+## Public launch status
+A visible Under Construction notice appears on the storefront and delivery demo. The existing preview remains accessible without login; no live orders or payments are accepted.

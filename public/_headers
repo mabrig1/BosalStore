@@ -37,3 +37,6 @@
   Cache-Control: no-cache
 /bosal-delivery-v7.css
   Cache-Control: no-cache
+
+/construction-notice.css
+  Cache-Control: no-cache
