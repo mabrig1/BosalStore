@@ -1,5 +1,5 @@
+.dev.vars*
+.env*
 node_modules/
 .wrangler/
-.wrangler-ci-check/
-.dev.vars
-.env
+.DS_Store

@@ -1,9 +1,8 @@
 {
   "name": "bosalstore",
+  "version": "7.0.0",
   "private": true,
   "type": "module",
-  "version": "7.0.0",
-  "description": "Standalone Bosal supermarket, restaurant and proof-of-delivery demo",
   "scripts": {
     "test": "node --test tests/*.mjs",
     "check": "node --check public/market-v7.js && node --check public/bosal-delivery-v7.js && node --test tests/*.mjs",

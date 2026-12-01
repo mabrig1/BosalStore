@@ -1,1 +1,1 @@
-export default {async fetch(request,env){const url=new URL(request.url);if(url.pathname==='/api/status'){return Response.json({app:'BOSAL Store & Restaurant',version:'7.0.0',mode:'public-demo',realOrders:false,photoUpload:false},{headers:{'Cache-Control':'no-store'}})}return env.ASSETS.fetch(request)}};
+export default {async fetch(request,env){const u=new URL(request.url);if(u.pathname==='/api/status')return Response.json({app:'BOSAL Store',version:7,demo:true,realOrders:false});return env.ASSETS.fetch(request)}};

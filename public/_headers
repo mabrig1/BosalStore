@@ -37,8 +37,3 @@
   Cache-Control: no-cache
 /bosal-delivery-v7.css
   Cache-Control: no-cache
-
-/*
-  Permissions-Policy: camera=(self), geolocation=(self), microphone=()
-/delivery/*
-  Cache-Control: no-cache
