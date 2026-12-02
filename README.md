@@ -37,3 +37,6 @@ A time-limited SHA-256 commitment to the approved email and cryptographically ra
 
 ## Merchant logo (v16)
 The supplied BOSAL Stores & Restaurant flyer logo is cropped and optimized as a locally hosted WebP, used on all store, account, owner, staff and delivery headers. The original flyer phone numbers and promotional imagery are not included in the logo crop.
+
+## Prominent merchant branding (v17)
+The actual supplied logo replaces the generic grocery illustration in the homepage hero, remains visible in the static loading state, and is enlarged in the header. The slogan is taken from the merchant flyer. Mobile layouts prioritize the logo. Original artwork is preserved; the full promotional flyer is not embedded. No commerce or authentication changes.
