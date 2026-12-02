@@ -6,3 +6,11 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 not_found_handling = "404-page"
+
+[[durable_objects.bindings]]
+name = "CATALOG"
+class_name = "BosalCatalog"
+
+[[migrations]]
+tag = "v1-catalog"
+new_sqlite_classes = ["BosalCatalog"]

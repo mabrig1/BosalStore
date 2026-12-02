@@ -16,3 +16,6 @@ Source APPTEST remains unchanged. Production use requires secure rider/owner acc
 
 ## Public launch status
 A visible Under Construction notice appears on the storefront and delivery demo. The existing preview remains accessible without login; no live orders or payments are accepted.
+
+## Owner dashboard (v9)
+Deploy this commit with Wrangler (SQLite Durable Object migration creates persistent catalogue storage). In Cloudflare Workers & Pages > bosalstore > Settings > Variables and Secrets, add a secret named OWNER_PASSWORD with a strong private password (at least 14 characters). Never commit it. Alternatively use npx wrangler secret put OWNER_PASSWORD. Use https://www.bosalstore.online/owner/ to sign in. Public visitors need no password. The original 211 sample items seed once; future edits persist and deletions are not reseeded. The owner can edit prices, photos, stock, sections, names, units, descriptions, visibility; remove products, export CSV and review recent changes. Phone photos are compressed to JPEG. This remains a demonstration: real orders, payments and sales analytics are not implemented. Cloudflare free-plan limits apply. CSV export contains metadata, not image backups. Preview deployments should not be given the production owner secret; review any preview binding before testing.

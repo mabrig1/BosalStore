@@ -1,1 +1,46 @@
-export default {async fetch(request,env){const u=new URL(request.url);if(u.pathname==='/api/status')return Response.json({app:'BOSAL Store',version:7,demo:true,realOrders:false});return env.ASSETS.fetch(request)}};
+const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+const err=(message,status=400)=>json({error:message},status);
+const enc=new TextEncoder();
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+const digest=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0};
+async function sign(value,secret){const k=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hex(await crypto.subtle.sign('HMAC',k,enc.encode(value)))}
+const configured=env=>typeof env.OWNER_PASSWORD==='string'&&env.OWNER_PASSWORD.length>=14;
+const cookie=(v,age)=>'__Host-bosal_owner='+v+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age;
+async function authorized(req,env){if(!configured(env))return false;const value=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-bosal_owner=([^;]+)/)?.[1]||'';const [exp,nonce,mac]=value.split('.');if(!/^\d+$/.test(exp||'')||!nonce||!mac||Number(exp)<=Date.now())return false;return equal(mac,await sign(exp+'.'+nonce,env.OWNER_PASSWORD))}
+async function body(req,max=900000){const n=Number(req.headers.get('Content-Length'));if(n>max)throw Error('Request too large');const reader=req.body?.getReader();if(!reader)throw Error('Missing data');let len=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;len+=value.byteLength;if(len>max){await reader.cancel();throw Error('Request too large')}parts.push(value)}const bytes=new Uint8Array(len);let i=0;for(const p of parts){bytes.set(p,i);i+=p.length}return JSON.parse(new TextDecoder().decode(bytes))}
+function product(input,previous,id){const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';const name=clean(input.name,100),category=clean(input.category,80),unit=clean(input.unit,60),description=clean(input.description,500);const price=input.price===null||input.price===''?null:Number(input.price);const stock=input.stock===null||input.stock===''||input.stock===undefined?null:Number(input.stock);if(!name||!category||!unit||!['store','restaurant'].includes(input.section)||!(price===null||Number.isFinite(price)&&price>=0&&price<=100000000&&Math.abs(price*100-Math.round(price*100))<0.00001)||!(stock===null||Number.isInteger(stock)&&stock>=0&&stock<=1000000))throw Error('Enter a name, category, unit and valid price/stock');return {id,name,category,unit,description,section:input.section,price,stock,active:input.active!==false,imageVersion:previous?.imageVersion||null,updatedAt:new Date().toISOString()}}
+function photoData(s){if(typeof s!=='string'||s.length>800000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(s))throw Error('Use a JPEG image under 600 KB');const raw=atob(s.split(',')[1]);if(raw.length>600000||raw.length<4||raw.charCodeAt(0)!==255||raw.charCodeAt(1)!==216||raw.charCodeAt(2)!==255||raw.charCodeAt(raw.length-2)!==255||raw.charCodeAt(raw.length-1)!==217)throw Error('Invalid JPEG image');return s}
+export class BosalCatalog {
+ constructor(ctx){this.storage=ctx.storage}
+ async fetch(req){const u=new URL(req.url),p=u.pathname;try{
+ if(p==='/rate'){const result=await this.storage.transaction(async tx=>{const now=Date.now();let a=await tx.get('attempt');if(!a||now-a.start>900000)a={start:now,count:0};if(a.count>=8)return false;a.count++;await tx.put('attempt',a);return true});return json({allowed:result})}
+ if(p==='/ready')return json({ready:!!(await this.storage.get('initialized'))});
+ if(p==='/init'&&req.method==='POST'){const seed=await body(req);await this.storage.transaction(async tx=>{if(await tx.get('initialized'))return;const items=seed.offerings.map((x,i)=>({...x,id:'seed-'+i,active:true,stock:null,imageVersion:null,updatedAt:null}));await tx.put('items',items);await tx.put('initialized',true)});return json({ok:true})}
+ if(p==='/catalog'||p==='/admin'){const items=await this.storage.get('items')||[];if(p==='/admin')return json({items,activity:await this.storage.get('activity')||[]});return json({offerings:items.filter(x=>x.active),managed:true})}
+ if(p.startsWith('/image/')){const id=p.slice(7);const items=await this.storage.get('items')||[];const item=items.find(x=>x.id===id&&x.active);if(!item?.imageVersion)return err('Photo not found',404);const data=await this.storage.get('image:'+id);if(!data)return err('Photo not found',404);const raw=atob(data.split(',')[1]);return new Response(Uint8Array.from(raw,c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff','Cache-Control':'public, max-age=60'}})}
+ if(p==='/save'||p==='/delete'){
+ const input=await body(req),id=input.id||crypto.randomUUID();if(!/^(?:seed-\d+|[a-f0-9-]{36})$/.test(id))return err('Invalid product ID');
+ const pic=input.image?photoData(input.image):null;
+ return await this.storage.transaction(async tx=>{const items=await tx.get('items')||[];const idx=items.findIndex(x=>x.id===id);const previous=items[idx];if(input.id&&!previous)return err('Product not found',404);if(previous&&input.expectedUpdatedAt!==previous.updatedAt)return err('Product changed in another session. Reload the dashboard.',409);let event;
+ if(p==='/delete'){if(!previous)return err('Product not found',404);items.splice(idx,1);await tx.delete('image:'+id);event='Removed '+previous.name}
+ else{if(!previous&&items.length>=1000)return err('Catalogue limit reached');const next=product(input,previous,id);if(pic){next.imageVersion=crypto.randomUUID();await tx.put('image:'+id,pic)}else if(input.removeImage){next.imageVersion=null;await tx.delete('image:'+id)}if(previous)items[idx]=next;else items.push(next);event=(previous?'Updated ':'Added ')+next.name}
+ const activity=await tx.get('activity')||[];activity.unshift({message:event,time:new Date().toISOString()});await tx.put('activity',activity.slice(0,100));await tx.put('items',items);return json({ok:true})})
+ }
+ return err('Not found',404)
+ }catch(e){return err(e instanceof SyntaxError?'Invalid request data':e.message||'Unable to update catalogue')}}
+}
+async function init(req,env,stub){const ready=await stub.fetch('https://catalog.internal/ready');if((await ready.json()).ready)return;const seed=await env.ASSETS.fetch(new Request(new URL('/active-client.json',req.url)));if(!seed.ok)throw Error('Initial catalogue unavailable');const response=await stub.fetch('https://catalog.internal/init',{method:'POST',body:await seed.text()});if(!response.ok)throw Error('Catalogue initialization failed')}
+export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
+ if(p==='/api/status')return json({app:'BOSAL Store',version:9,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerLoginConfigured:configured(env)});
+ if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
+ if(!env.CATALOG)return err('Catalogue storage is not configured',503);
+ try{
+ if(req.method!=='GET'&&req.headers.get('Origin')!==u.origin)return err('Invalid request origin',403);
+ if(p==='/api/owner/login'&&req.method==='POST'){if(!configured(env))return err('Owner login is not configured. Ask your website administrator to set OWNER_PASSWORD.',503);const input=await body(req,4096);const ip=await digest(req.headers.get('CF-Connecting-IP')||'unknown');const limiter=env.CATALOG.get(env.CATALOG.idFromName('login:'+ip));const rate=await limiter.fetch('https://catalog.internal/rate');if(!(await rate.json()).allowed)return err('Too many login attempts. Try again later.',429);if(typeof input.password!=='string'||!equal(await digest(input.password),await digest(env.OWNER_PASSWORD)))return err('Incorrect password',401);const value=(Date.now()+28800000)+'.'+crypto.randomUUID();return json({ok:true},200,{'Set-Cookie':cookie(value+'.'+await sign(value,env.OWNER_PASSWORD),28800)})}
+ if(p==='/api/owner/logout'&&req.method==='POST')return json({ok:true},200,{'Set-Cookie':cookie('',0)});
+ const isOwner=p.startsWith('/api/owner/');if(isOwner&&!(await authorized(req,env)))return err(configured(env)?'Sign in first':'Owner login is not configured',configured(env)?401:503);
+ const routes={'GET /api/catalog':'/catalog','GET /api/owner/products':'/admin','POST /api/owner/save':'/save','POST /api/owner/delete':'/delete'};let target=routes[req.method+' '+p];if(req.method==='GET'&&/^\/api\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target=p.slice(4);if(!target)return err('Not found',404);
+ const stub=env.CATALOG.get(env.CATALOG.idFromName('bosal-main-catalogue'));await init(req,env,stub);return stub.fetch('https://catalog.internal'+target,{method:req.method,...(req.method==='POST'?{body:JSON.stringify(await body(req))}:{})})
+ }catch(e){return err(e instanceof SyntaxError?'Invalid request':'Catalogue service unavailable',e instanceof SyntaxError?400:503)}
+}};

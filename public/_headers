@@ -40,3 +40,10 @@
 
 /construction-notice.css
   Cache-Control: no-cache
+
+/owner/*
+  Cache-Control: no-store
+/owner.js
+  Cache-Control: no-cache
+/owner.css
+  Cache-Control: no-cache
