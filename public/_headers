@@ -50,3 +50,12 @@
 
 /brand-market.svg
   Cache-Control: public, max-age=86400
+
+/account/*
+  Cache-Control: no-store
+/team/*
+  Cache-Control: no-store
+/account.js
+  Cache-Control: no-cache
+/team.js
+  Cache-Control: no-cache

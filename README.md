@@ -25,3 +25,6 @@ Dashboard includes category and availability filters, sort, pagination, low-stoc
 
 ## Retail identity (v12)
 Bespoke warm-paper and burgundy visual identity, original vector shopping illustration (not a photograph), compact department navigation, responsive catalogue filters and product grid, quantity-aware basket and estimated subtotal, same-session cart persistence, merchant photo enlargement and matched owner/delivery styling. The underlying catalogue, authorization and simulated delivery routes remain unchanged. Reference photography remains credited; actual product photos require owner uploads. No real checkout or orders.
+
+## Multi-account architecture (v13)
+See [commerce architecture and owner handover checklist](docs/commerce-architecture.md). Owner can invite staff at /team/; employees accept invitations at /account/. Customer signup remains disabled until verified email delivery and privacy approval. No live orders or payments.

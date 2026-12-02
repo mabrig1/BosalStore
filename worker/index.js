@@ -1,3 +1,4 @@
+import {accountStore,handleAccount,accountIdentity,canCatalog,customerSignupEnabled} from './accounts.js';
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 const err=(message,status=400)=>json({error:message},status);
 const enc=new TextEncoder();
@@ -17,7 +18,7 @@ function product(input,previous,id){const clean=(v,max)=>typeof v==='string'?v.t
 function photoData(s){if(typeof s!=='string'||s.length>800000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(s))throw Error('Use a JPEG image under 600 KB');const raw=atob(s.split(',')[1]);if(raw.length>600000||raw.length<4||raw.charCodeAt(0)!==255||raw.charCodeAt(1)!==216||raw.charCodeAt(2)!==255||raw.charCodeAt(raw.length-2)!==255||raw.charCodeAt(raw.length-1)!==217)throw Error('Invalid JPEG image');return s}
 export class BosalCatalog {
  constructor(ctx){this.storage=ctx.storage}
- async fetch(req){const u=new URL(req.url),p=u.pathname;try{
+ async fetch(req){const u=new URL(req.url),p=u.pathname;if(p.startsWith('/accounts/'))return accountStore(this.storage,req);try{
  if(p==='/rate'){const result=await this.storage.transaction(async tx=>{const now=Date.now();let a=await tx.get('attempt');if(!a||now-a.start>900000)a={start:now,count:0};if(a.count>=8)return false;a.count++;await tx.put('attempt',a);return true});return json({allowed:result})}
 
  if(p==='/auth/state'&&req.method==='GET')return json({registered:!!(await this.storage.get('owner'))});
@@ -60,7 +61,7 @@ export class BosalCatalog {
   return this.storage.transaction(async tx=>{const items=await tx.get('items')||[],byId=new Map(items.map(p=>[p.id,p]));
    for(const c of changes){const p=byId.get(c.id);if(!p||p.updatedAt!==c.expectedUpdatedAt)return err('One or more products changed. Reload before editing.',409)}
    const now=new Date().toISOString(),next=items.map(p=>ids.has(p.id)?{...p,[field]:value,updatedAt:now}:p);
-   const activity=await tx.get('activity')||[];activity.unshift({message:'Bulk '+field+' update for '+ids.size+' products',time:now});await tx.put('activity',activity.slice(0,100));await tx.put('items',next);return json({ok:true,count:ids.size})});
+   const activity=await tx.get('activity')||[];activity.unshift({message:'Bulk '+field+' update for '+ids.size+' products',time:now,actor:input.actor||'Owner'});await tx.put('activity',activity.slice(0,100));await tx.put('items',next);return json({ok:true,count:ids.size})});
  }
 
  if(p==='/save'||p==='/delete'){
@@ -69,19 +70,20 @@ export class BosalCatalog {
  return await this.storage.transaction(async tx=>{const items=await tx.get('items')||[];const idx=items.findIndex(x=>x.id===id);const previous=items[idx];if(input.id&&!previous)return err('Product not found',404);if(previous&&input.expectedUpdatedAt!==previous.updatedAt)return err('Product changed in another session. Reload the dashboard.',409);let event;
  if(p==='/delete'){if(!previous)return err('Product not found',404);items.splice(idx,1);await tx.delete('image:'+id);event='Removed '+previous.name}
  else{if(!previous&&items.length>=1000)return err('Catalogue limit reached');const next=product(input,previous,id);if(pic){next.imageVersion=crypto.randomUUID();await tx.put('image:'+id,pic)}else if(input.removeImage){next.imageVersion=null;await tx.delete('image:'+id)}if(previous)items[idx]=next;else items.push(next);event=(previous?'Updated ':'Added ')+next.name}
- const activity=await tx.get('activity')||[];activity.unshift({message:event,time:new Date().toISOString()});await tx.put('activity',activity.slice(0,100));await tx.put('items',items);return json({ok:true})})
+ const activity=await tx.get('activity')||[];activity.unshift({message:event,time:new Date().toISOString(),actor:input.actor||'Owner'});await tx.put('activity',activity.slice(0,100));await tx.put('items',items);return json({ok:true})})
  }
  return err('Not found',404)
  }catch(e){return err(e instanceof SyntaxError?'Invalid request data':e.message||'Unable to update catalogue')}}
 }
 async function init(req,env,stub){const ready=await stub.fetch('https://catalog.internal/ready');if((await ready.json()).ready)return;const seed=await env.ASSETS.fetch(new Request(new URL('/active-client.json',req.url)));if(!seed.ok)throw Error('Initial catalogue unavailable');const response=await stub.fetch('https://catalog.internal/init',{method:'POST',body:await seed.text()});if(!response.ok)throw Error('Catalogue initialization failed')}
 export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
- if(p==='/api/status')return json({app:'BOSAL Store',version:12,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env)});
+ if(p==='/api/status')return json({app:'BOSAL Store',version:13,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env),staffAccounts:!!env.CATALOG,customerRegistration:customerSignupEnabled(env)});
  if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
  if(!env.CATALOG)return err('Catalogue storage is not configured',503);
  try{
  if(req.method!=='GET'&&req.headers.get('Origin')!==u.origin)return err('Invalid request origin',403);
  const auth=env.CATALOG.get(env.CATALOG.idFromName('bosal-owner-auth-v1'));
+ if(p.startsWith('/api/account/')||p.startsWith('/api/team/'))return handleAccount(req,env,p.startsWith('/api/team/')?await authorized(req,auth):false);
  if(p==='/api/owner/setup'&&req.method==='GET'){const state=await(await auth.fetch('https://catalog.internal/auth/state')).json();return json({registered:state.registered,setupAvailable:!state.registered&&setupConfigured(env)})}
  if((p==='/api/owner/register'||p==='/api/owner/login')&&req.method==='POST'){
    const input=await body(req,4096);const email=emailOf(input.email),ip=await digest(req.headers.get('CF-Connecting-IP')||'unknown');const limiter=env.CATALOG.get(env.CATALOG.idFromName('login:'+ip));const rate=await limiter.fetch('https://catalog.internal/rate');if(!(await rate.json()).allowed)return err('Too many attempts. Try again later.',429);
@@ -94,7 +96,10 @@ export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
    const value=token();const res=await auth.fetch('https://catalog.internal/auth/login',{method:'POST',body:JSON.stringify({email,password:input.password,tokenHash:await digest(value)})});if(!res.ok)return res;return json({ok:true},200,{'Set-Cookie':cookie(value,28800)})
  }
  if(p==='/api/owner/logout'&&req.method==='POST'){const value=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-bosal_owner=([a-f0-9]{64})(?:;|$)/)?.[1];if(value)await auth.fetch('https://catalog.internal/auth/logout',{method:'POST',body:JSON.stringify({tokenHash:await digest(value)})});return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
- const isOwner=p.startsWith('/api/owner/');if(isOwner&&!(await authorized(req,auth)))return err('Sign in first',401);
+ const isOwner=p.startsWith('/api/owner/');let role=null,staffInput,actor=null;
+ if(isOwner){if(await authorized(req,auth)){role='owner';actor='Owner'}else{const identity=await accountIdentity(req,env);role=identity?.role||null;actor=identity?.email||null;}if(p==='/api/owner/access'&&req.method==='GET')return role==='owner'||canCatalog(role,'/api/owner/products','GET')?json({role}):err('Sign in first',401);
+ if(!role)return err('Sign in first',401);if(role!=='owner'){if(req.method==='POST')staffInput=await body(req);if(!canCatalog(role,p,req.method,staffInput))return err('Your role does not permit this action',403)}}
+
 
  if(p==='/api/owner/password'&&req.method==='POST'){
    const input=await body(req,4096),ip=await digest(req.headers.get('CF-Connecting-IP')||'unknown'),limiter=env.CATALOG.get(env.CATALOG.idFromName('password:'+ip));const rate=await limiter.fetch('https://catalog.internal/rate');if(!(await rate.json()).allowed)return err('Too many attempts. Try again later.',429);
@@ -103,6 +108,6 @@ export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
  }
 
  const routes={'GET /api/catalog':'/catalog','GET /api/owner/products':'/admin','POST /api/owner/save':'/save','POST /api/owner/delete':'/delete','POST /api/owner/bulk':'/bulk'};let target=routes[req.method+' '+p];if(req.method==='GET'&&/^\/api\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target=p.slice(4);if(req.method==='GET'&&/^\/api\/owner\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target='/private-image/'+p.split('/').pop();if(!target)return err('Not found',404);
- const stub=env.CATALOG.get(env.CATALOG.idFromName('bosal-main-catalogue'));await init(req,env,stub);return stub.fetch('https://catalog.internal'+target,{method:req.method,...(req.method==='POST'?{body:JSON.stringify(await body(req))}:{})})
+ const stub=env.CATALOG.get(env.CATALOG.idFromName('bosal-main-catalogue'));await init(req,env,stub);return stub.fetch('https://catalog.internal'+target,{method:req.method,...(req.method==='POST'?{body:JSON.stringify({... (staffInput??await body(req)),actor})}:{})})
  }catch(e){return err(e instanceof SyntaxError?'Invalid request':'Catalogue service unavailable',e instanceof SyntaxError?400:503)}
 }};
