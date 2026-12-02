@@ -28,3 +28,6 @@ Bespoke warm-paper and burgundy visual identity, original vector shopping illust
 
 ## Multi-account architecture (v13)
 See [commerce architecture and owner handover checklist](docs/commerce-architecture.md). Owner can invite staff at /team/; employees accept invitations at /account/. Customer signup remains disabled until verified email delivery and privacy approval. No live orders or payments.
+
+## Owner handover (v14)
+A simple owner landing page prioritizes adding products, editing the catalogue and staff management. Advanced options are collapsed. Business hours, location, phone numbers and planned payment methods are displayed. Nationwide delivery is an enquiry scope, not a guaranteed service. Private owner email and setup code must be configured only through Cloudflare secrets; settlement account information is not public. No real payments or orders.

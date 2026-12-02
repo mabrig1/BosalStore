@@ -4,10 +4,9 @@
   "sector": "Supermarket / Eatery",
   "headline": "Your supermarket and restaurant at Hilltop, Nsukka — everyday groceries, household essentials and Nigerian meals.",
   "description": "Welcome to the BOSAL STORE and BOSAL RESTAURANT digital shopping demonstration. Browse 176 supermarket goods and 35 meal selections, add to a sample basket and enquire on WhatsApp. All goods, food selections, sample prices and availability require approval from BOSAL management before real transactions.",
-  "owner": "AGBO SALVATION, O.",
   "phone": "09063866923",
   "phoneAlt": "09046725725",
-  "address": "No 12 Hill Top, opposite Trinity Lodge, Nsukka, Enugu State, Nigeria",
+  "address": "Hilltop Gate, University of Nigeria, Nsukka, Enugu State, Nigeria",
   "color": "#bc1f30",
   "status": "client-review",
   "demoPrices": true,
@@ -1923,5 +1922,12 @@
       "description": "Aromatic Nigerian leaf spice"
     }
   ],
-  "restaurantName": "BOSAL RESTAURANT"
+  "restaurantName": "BOSAL RESTAURANT",
+  "openingHours": "7:30 AM – 11:00 PM",
+  "deliveryScope": "Nigeria-wide enquiries; availability and fees to be confirmed",
+  "paymentMethods": [
+    "Bank transfer",
+    "POS",
+    "Cash"
+  ]
 }
