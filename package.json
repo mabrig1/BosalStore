@@ -1,11 +1,11 @@
 {
   "name": "bosalstore",
-  "version": "7.0.0",
+  "version": "11.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.mjs",
-    "check": "node --check public/market-v7.js && node --check public/bosal-delivery-v7.js && node --test tests/*.mjs",
+    "check": "node --check public/market-v7.js && node --check public/bosal-delivery-v7.js && node --check public/owner.js && node --test tests/*.mjs",
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy",
     "deploy:check": "npx wrangler deploy --dry-run"

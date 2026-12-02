@@ -5,7 +5,7 @@ const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(
 const digest=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0};
 const emailOf=v=>typeof v==='string'?v.trim().toLowerCase():'';
-const emailOK=v=>v.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 const setupConfigured=env=>emailOK(emailOf(env.OWNER_EMAIL))&&typeof env.OWNER_SETUP_CODE==='string'&&env.OWNER_SETUP_CODE.length>=24;
 const cookie=(v,age)=>'__Host-bosal_owner='+v+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age;
 const token=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -32,15 +32,37 @@ export class BosalCatalog {
    const input=await body(req,4096),owner=await this.storage.get('owner');
    if(!owner||!passwordOK(input.password)||input.email!==owner.email)return err('Incorrect email or password',401);
    if(!equal(await passwordHash(input.password,owner.salt),owner.hash))return err('Incorrect email or password',401);
-   await this.storage.put('session',{tokenHash:input.tokenHash,expires:Date.now()+28800000});return json({ok:true});
+   return this.storage.transaction(async tx=>{const current=await tx.get('owner');if(!current||current.hash!==owner.hash)return err('Sign in again',401);await tx.put('session',{tokenHash:input.tokenHash,expires:Date.now()+28800000});return json({ok:true})});
  }
+
+ if(p==='/auth/password'&&req.method==='POST'){
+  const input=await body(req,4096),owner=await this.storage.get('owner');
+  if(!owner||!passwordOK(input.current)||!passwordOK(input.next)||input.current===input.next)return err('Choose a different password with 12–128 characters');
+  if(!equal(await passwordHash(input.current,owner.salt),owner.hash))return err('Current password is incorrect',401);
+  const salt=token(),hash=await passwordHash(input.next,salt);
+  return this.storage.transaction(async tx=>{const current=await tx.get('owner'),session=await tx.get('session');if(!current||current.hash!==owner.hash||!session||session.expires<=Date.now()||!equal(session.tokenHash,input.tokenHash))return err('Sign in again',401);await tx.put('owner',{...current,salt,hash});await tx.delete('session');return json({ok:true})});
+ }
+
  if(p==='/auth/session'&&req.method==='POST'){const input=await body(req,4096),session=await this.storage.get('session');return session&&session.expires>Date.now()&&equal(session.tokenHash,input.tokenHash)?json({ok:true}):err('Sign in first',401)}
  if(p==='/auth/logout'&&req.method==='POST'){const input=await body(req,4096);await this.storage.transaction(async tx=>{const s=await tx.get('session');if(s&&equal(s.tokenHash,input.tokenHash))await tx.delete('session')});return json({ok:true})}
 
  if(p==='/ready')return json({ready:!!(await this.storage.get('initialized'))});
  if(p==='/init'&&req.method==='POST'){const seed=await body(req);await this.storage.transaction(async tx=>{if(await tx.get('initialized'))return;const items=seed.offerings.map((x,i)=>({...x,id:'seed-'+i,active:true,stock:null,imageVersion:null,updatedAt:null}));await tx.put('items',items);await tx.put('initialized',true)});return json({ok:true})}
  if(p==='/catalog'||p==='/admin'){const items=await this.storage.get('items')||[];if(p==='/admin')return json({items,activity:await this.storage.get('activity')||[]});return json({offerings:items.filter(x=>x.active),managed:true})}
- if(p.startsWith('/image/')){const id=p.slice(7);const items=await this.storage.get('items')||[];const item=items.find(x=>x.id===id&&x.active);if(!item?.imageVersion)return err('Photo not found',404);const data=await this.storage.get('image:'+id);if(!data)return err('Photo not found',404);const raw=atob(data.split(',')[1]);return new Response(Uint8Array.from(raw,c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff','Cache-Control':'public, max-age=60'}})}
+ if(p.startsWith('/image/')||p.startsWith('/private-image/')){const privateImage=p.startsWith('/private-image/');const id=p.slice(privateImage?15:7);const items=await this.storage.get('items')||[];const item=items.find(x=>x.id===id&&(privateImage||x.active));if(!item?.imageVersion)return err('Photo not found',404);const data=await this.storage.get('image:'+id);if(!data)return err('Photo not found',404);const raw=atob(data.split(',')[1]);return new Response(Uint8Array.from(raw,c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff','Cache-Control':privateImage?'no-store':'public, max-age=60'}})}
+
+ if(p==='/bulk'&&req.method==='POST'){
+  const input=await body(req,50000),changes=input.changes;
+  if(!Array.isArray(changes)||changes.length<1||changes.length>100||!['price','stock','active'].includes(input.field))return err('Select 1–100 items and a valid action');
+  const field=input.field,value=input.value;
+  if(field==='active'?typeof value!=='boolean':field==='stock'?!(value===null||Number.isInteger(value)&&value>=0&&value<=1000000):!(value===null||typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=100000000&&Math.abs(value*100-Math.round(value*100))<0.00001))return err('Invalid value');
+  const ids=new Set(changes.map(c=>c?.id));if(ids.size!==changes.length||changes.some(c=>!c||typeof c.id!=='string'||!('expectedUpdatedAt'in c)))return err('Invalid product selection');
+  return this.storage.transaction(async tx=>{const items=await tx.get('items')||[],byId=new Map(items.map(p=>[p.id,p]));
+   for(const c of changes){const p=byId.get(c.id);if(!p||p.updatedAt!==c.expectedUpdatedAt)return err('One or more products changed. Reload before editing.',409)}
+   const now=new Date().toISOString(),next=items.map(p=>ids.has(p.id)?{...p,[field]:value,updatedAt:now}:p);
+   const activity=await tx.get('activity')||[];activity.unshift({message:'Bulk '+field+' update for '+ids.size+' products',time:now});await tx.put('activity',activity.slice(0,100));await tx.put('items',next);return json({ok:true,count:ids.size})});
+ }
+
  if(p==='/save'||p==='/delete'){
  const input=await body(req),id=input.id||crypto.randomUUID();if(!/^(?:seed-\d+|[a-f0-9-]{36})$/.test(id))return err('Invalid product ID');
  const pic=input.image?photoData(input.image):null;
@@ -54,7 +76,7 @@ export class BosalCatalog {
 }
 async function init(req,env,stub){const ready=await stub.fetch('https://catalog.internal/ready');if((await ready.json()).ready)return;const seed=await env.ASSETS.fetch(new Request(new URL('/active-client.json',req.url)));if(!seed.ok)throw Error('Initial catalogue unavailable');const response=await stub.fetch('https://catalog.internal/init',{method:'POST',body:await seed.text()});if(!response.ok)throw Error('Catalogue initialization failed')}
 export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
- if(p==='/api/status')return json({app:'BOSAL Store',version:10,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env)});
+ if(p==='/api/status')return json({app:'BOSAL Store',version:11,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env)});
  if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
  if(!env.CATALOG)return err('Catalogue storage is not configured',503);
  try{
@@ -73,7 +95,14 @@ export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
  }
  if(p==='/api/owner/logout'&&req.method==='POST'){const value=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-bosal_owner=([a-f0-9]{64})(?:;|$)/)?.[1];if(value)await auth.fetch('https://catalog.internal/auth/logout',{method:'POST',body:JSON.stringify({tokenHash:await digest(value)})});return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
  const isOwner=p.startsWith('/api/owner/');if(isOwner&&!(await authorized(req,auth)))return err('Sign in first',401);
- const routes={'GET /api/catalog':'/catalog','GET /api/owner/products':'/admin','POST /api/owner/save':'/save','POST /api/owner/delete':'/delete'};let target=routes[req.method+' '+p];if(req.method==='GET'&&/^\/api\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target=p.slice(4);if(!target)return err('Not found',404);
+
+ if(p==='/api/owner/password'&&req.method==='POST'){
+   const input=await body(req,4096),ip=await digest(req.headers.get('CF-Connecting-IP')||'unknown'),limiter=env.CATALOG.get(env.CATALOG.idFromName('password:'+ip));const rate=await limiter.fetch('https://catalog.internal/rate');if(!(await rate.json()).allowed)return err('Too many attempts. Try again later.',429);
+   const value=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-bosal_owner=([a-f0-9]{64})(?:;|$)/)?.[1];if(!value)return err('Sign in first',401);
+   const res=await auth.fetch('https://catalog.internal/auth/password',{method:'POST',body:JSON.stringify({current:input.current,next:input.next,tokenHash:await digest(value)})});return res.ok?json({ok:true},200,{'Set-Cookie':cookie('',0)}):res;
+ }
+
+ const routes={'GET /api/catalog':'/catalog','GET /api/owner/products':'/admin','POST /api/owner/save':'/save','POST /api/owner/delete':'/delete','POST /api/owner/bulk':'/bulk'};let target=routes[req.method+' '+p];if(req.method==='GET'&&/^\/api\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target=p.slice(4);if(req.method==='GET'&&/^\/api\/owner\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target='/private-image/'+p.split('/').pop();if(!target)return err('Not found',404);
  const stub=env.CATALOG.get(env.CATALOG.idFromName('bosal-main-catalogue'));await init(req,env,stub);return stub.fetch('https://catalog.internal'+target,{method:req.method,...(req.method==='POST'?{body:JSON.stringify(await body(req))}:{})})
  }catch(e){return err(e instanceof SyntaxError?'Invalid request':'Catalogue service unavailable',e instanceof SyntaxError?400:503)}
 }};
