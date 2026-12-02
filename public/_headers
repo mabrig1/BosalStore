@@ -59,3 +59,8 @@
   Cache-Control: no-cache
 /team.js
   Cache-Control: no-cache
+
+/bosal-logo.webp
+  Cache-Control: public, max-age=86400
+/bosal-brand.css
+  Cache-Control: no-cache

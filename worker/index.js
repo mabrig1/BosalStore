@@ -82,7 +82,7 @@ export class BosalCatalog {
 }
 async function init(req,env,stub){const ready=await stub.fetch('https://catalog.internal/ready');if((await ready.json()).ready)return;const seed=await env.ASSETS.fetch(new Request(new URL('/active-client.json',req.url)));if(!seed.ok)throw Error('Initial catalogue unavailable');const response=await stub.fetch('https://catalog.internal/init',{method:'POST',body:await seed.text()});if(!response.ok)throw Error('Catalogue initialization failed')}
 export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
- if(p==='/api/status')return json({app:'BOSAL Store',version:15,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env),staffAccounts:!!env.CATALOG,customerRegistration:customerSignupEnabled(env)});
+ if(p==='/api/status')return json({app:'BOSAL Store',version:16,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env),staffAccounts:!!env.CATALOG,customerRegistration:customerSignupEnabled(env)});
  if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
  if(!env.CATALOG)return err('Catalogue storage is not configured',503);
  try{
