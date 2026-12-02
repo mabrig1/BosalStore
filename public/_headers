@@ -47,3 +47,6 @@
   Cache-Control: no-cache
 /owner.css
   Cache-Control: no-cache
+
+/brand-market.svg
+  Cache-Control: public, max-age=86400

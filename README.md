@@ -22,3 +22,6 @@ Deploy with Wrangler (SQLite Durable Object migration creates persistent catalog
 
 ## Owner productivity (v11)
 Dashboard includes category and availability filters, sort, pagination, low-stock and missing-photo counts, per-product quick price/stock editing, one-click hide/show, and atomic bulk updates (up to 100 items with confirmation and conflict checks). Owner can change password using the current password; existing session is invalidated. Hidden product images are available only via authenticated owner API. Email delivery/recovery is not yet enabled. No production order or payment processing.
+
+## Retail identity (v12)
+Bespoke warm-paper and burgundy visual identity, original vector shopping illustration (not a photograph), compact department navigation, responsive catalogue filters and product grid, quantity-aware basket and estimated subtotal, same-session cart persistence, merchant photo enlargement and matched owner/delivery styling. The underlying catalogue, authorization and simulated delivery routes remain unchanged. Reference photography remains credited; actual product photos require owner uploads. No real checkout or orders.
