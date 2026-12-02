@@ -31,3 +31,6 @@ See [commerce architecture and owner handover checklist](docs/commerce-architect
 
 ## Owner handover (v14)
 A simple owner landing page prioritizes adding products, editing the catalogue and staff management. Advanced options are collapsed. Business hours, location, phone numbers and planned payment methods are displayed. Nationwide delivery is an enquiry scope, not a guaranteed service. Private owner email and setup code must be configured only through Cloudflare secrets; settlement account information is not public. No real payments or orders.
+
+## One-time owner handover (v15)
+A time-limited SHA-256 commitment to the approved email and cryptographically random invitation code permits initial owner setup even without a Cloudflare secret-management connection. Only the commitment and expiry are committed. Send the code privately; never publish or commit the code or the owner's email. Expires 2026-12-09 13:16 UTC. Existing owner account still prevents a second registration. Explicit OWNER_EMAIL/OWNER_SETUP_CODE configuration takes precedence, and partial configuration fails closed. Remove the commitment after successful handover. Do not share the owner's chosen password.

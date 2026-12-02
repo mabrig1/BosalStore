@@ -7,7 +7,12 @@ const digest=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0};
 const emailOf=v=>typeof v==='string'?v.trim().toLowerCase():'';
 const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-const setupConfigured=env=>emailOK(emailOf(env.OWNER_EMAIL))&&typeof env.OWNER_SETUP_CODE==='string'&&env.OWNER_SETUP_CODE.length>=24;
+// A high-entropy, single-use handover invitation. Only its commitment is public.
+const HANDOVER={hash:'55e4844f2e08bcb4cd883eb90ece3f14cbc23be6137c05aa1f29718174edcb55',expires:Date.parse('2026-12-09T13:16:00Z')};
+const explicitSetup=env=>env.OWNER_EMAIL!==undefined||env.OWNER_SETUP_CODE!==undefined;
+const setupConfigured=env=>explicitSetup(env)?emailOK(emailOf(env.OWNER_EMAIL))&&typeof env.OWNER_SETUP_CODE==='string'&&env.OWNER_SETUP_CODE.length>=24:Date.now()<HANDOVER.expires;
+export async function inviteMatches(env,email,code,now=Date.now(),commitment=HANDOVER){if(!emailOK(email)||typeof code!=='string'||code.length<24||code.length>128)return false;if(explicitSetup(env))return setupConfigured(env)&&email===emailOf(env.OWNER_EMAIL)&&equal(await digest(code),await digest(env.OWNER_SETUP_CODE));return now<commitment.expires&&equal(await digest(email+'\n'+code),commitment.hash)}
+
 const cookie=(v,age)=>'__Host-bosal_owner='+v+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age;
 const token=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 const passwordOK=v=>typeof v==='string'&&v.length>=12&&v.length<=128;
@@ -77,7 +82,7 @@ export class BosalCatalog {
 }
 async function init(req,env,stub){const ready=await stub.fetch('https://catalog.internal/ready');if((await ready.json()).ready)return;const seed=await env.ASSETS.fetch(new Request(new URL('/active-client.json',req.url)));if(!seed.ok)throw Error('Initial catalogue unavailable');const response=await stub.fetch('https://catalog.internal/init',{method:'POST',body:await seed.text()});if(!response.ok)throw Error('Catalogue initialization failed')}
 export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
- if(p==='/api/status')return json({app:'BOSAL Store',version:14,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env),staffAccounts:!!env.CATALOG,customerRegistration:customerSignupEnabled(env)});
+ if(p==='/api/status')return json({app:'BOSAL Store',version:15,demo:true,realOrders:false,ownerDashboard:!!env.CATALOG,ownerSetupConfigured:setupConfigured(env),staffAccounts:!!env.CATALOG,customerRegistration:customerSignupEnabled(env)});
  if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
  if(!env.CATALOG)return err('Catalogue storage is not configured',503);
  try{
@@ -90,7 +95,7 @@ export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
    if(!emailOK(email)||!passwordOK(input.password))return err('Enter a valid email and password (12–128 characters)');
    if(p.endsWith('/register')){
      if(!setupConfigured(env))return err('Owner setup is not configured. Request a private setup invitation.',503);
-     if(email!==emailOf(env.OWNER_EMAIL)||typeof input.code!=='string'||!equal(await digest(input.code),await digest(env.OWNER_SETUP_CODE)))return err('Invalid owner email or setup code',403);
+     if(!await inviteMatches(env,email,input.code))return err('Invalid owner email or setup code',403);
      const res=await auth.fetch('https://catalog.internal/auth/claim',{method:'POST',body:JSON.stringify({email,password:input.password})});if(!res.ok)return res;return json({ok:true},201);
    }
    const value=token();const res=await auth.fetch('https://catalog.internal/auth/login',{method:'POST',body:JSON.stringify({email,password:input.password,tokenHash:await digest(value)})});if(!res.ok)return res;return json({ok:true},200,{'Set-Cookie':cookie(value,28800)})
