@@ -335,3 +335,11 @@ dialog .close:hover{background:var(--brand-soft)}
   .masthead nav a[data-nav="Restaurant"]{display:none}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Delivery areas and fees, set by the owner in the dashboard */
+.delivery-zones{margin-top:18px}
+.delivery-zone-list{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:6px;max-width:34rem}
+.delivery-zone-list li{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.14)}
+.delivery-zone-list strong{white-space:nowrap}
+.delivery-zones-note{margin:0;font-size:.92rem;opacity:.85;max-width:38rem}
+.cart-fee{margin:10px 0 0;font-size:.95rem;line-height:1.5}

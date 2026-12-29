@@ -20,3 +20,17 @@ test('actual supplied logo is served on all public and administration headers',(
 test('merchant logo replaces generic homepage illustration and is visible even before JavaScript loads',()=>{const j=text('public/market-v7.js'),h=text('public/index.html'),css=text('public/bosal-brand.css');assert.match(j,/class="hero-official-logo" src="\/bosal-logo\.webp"/);assert.match(j,/Think quality\.<br>Think BOSAL\./);assert.doesNotMatch(j,/src="\/brand-market\.svg"/);assert.match(h,/<main id="app">[\s\S]*?hero-official-logo/);assert.match(css,/width:158px/);assert.match(css,/grid-row:1/);});
 
 test('v18 modern storefront keeps preview honesty and ships self-hosted assets',()=>{const h=text('public/index.html'),css=text('public/store-v8.css'),j=text('public/market-v7.js');assert.equal(h,text('public/bosal/index.html'));assert.match(h,/store-v8\.css/);assert.match(css,/prefers-reduced-motion/);assert.match(css,/url\("\/fonts\/fraunces-latin-wght-normal\.woff2"\)/);for(const f of ['public/fonts/fraunces-latin-wght-normal.woff2','public/fonts/plus-jakarta-sans-latin-wght-normal.woff2','public/hero-meals.webp','public/grocery-basket.webp'])assert.ok(read(f).length>1000,f);assert.match(j,/AI-generated image/);assert.match(j,/class="delivery-strip"/);assert.doesNotMatch(h,/fonts\.googleapis|https:\/\/fonts\./)});
+
+test('dashboard offers inline pricing, spreadsheet import and delivery settings',()=>{const h=text('public/owner/index.html'),j=text('public/owner.js'),css=text('public/owner.css');
+  for(const id of ['importOpen','importFile','deliveryOpen','deliveryEditor','zoneList','addZone','minOrder','freeFrom','bulkPercent','bulkRound','quickDelivery'])assert.match(h,new RegExp('id="'+id+'"'),id);
+  assert.match(h,/Raise or lower prices by %/);
+  for(const fn of ['inlineEditor','parseCSV','openDelivery','deliveryChoices|deliverySummary'])assert.match(j,new RegExp(fn),fn);
+  assert.match(j,/api\('import'/);assert.match(j,/api\('settings'/);
+  assert.match(css,/\.inline-edit/);assert.match(css,/\.zone-row/)});
+
+test('storefront and rider demo quote the owner-set delivery fees',()=>{const j=text('public/market-v7.js'),d=text('public/bosal-delivery-v7.js'),h=text('public/delivery/index.html'),css=text('public/store-v8.css');
+  assert.match(j,/delivery = j\.delivery \|\| null/);assert.match(j,/renderDeliveryZones/);assert.match(j,/deliveryChoices/);
+  assert.doesNotMatch(j,/Delivery fee is confirmed by merchant/);
+  assert.match(css,/\.delivery-zone-list/);
+  assert.match(d,/let deliveryFee=/);assert.doesNotMatch(d,/deliveryFeeDemo:1000/);assert.match(d,/\/api\/catalog/);
+  assert.match(h,/id="fee-amount"/);assert.equal(h,text('public/bosal/delivery/index.html'))});

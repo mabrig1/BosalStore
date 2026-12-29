@@ -20,7 +20,17 @@ const passwordOK=v=>typeof v==='string'&&v.length>=12&&v.length<=128;
 async function passwordHash(password,salt){const k=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:100000,hash:'SHA-256'},k,256))}
 async function authorized(req,auth){const value=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-bosal_owner=([a-f0-9]{64})(?:;|$)/)?.[1];if(!value)return false;const response=await auth.fetch('https://catalog.internal/auth/session',{method:'POST',body:JSON.stringify({tokenHash:await digest(value)})});return response.ok}
 async function body(req,max=900000){const n=Number(req.headers.get('Content-Length'));if(n>max)throw Error('Request too large');const reader=req.body?.getReader();if(!reader)throw Error('Missing data');let len=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;len+=value.byteLength;if(len>max){await reader.cancel();throw Error('Request too large')}parts.push(value)}const bytes=new Uint8Array(len);let i=0;for(const p of parts){bytes.set(p,i);i+=p.length}return JSON.parse(new TextDecoder().decode(bytes))}
-function product(input,previous,id){const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';const name=clean(input.name,100),category=clean(input.category,80),unit=clean(input.unit,60),description=clean(input.description,500);const price=input.price===null||input.price===''?null:Number(input.price);const stock=input.stock===null||input.stock===''||input.stock===undefined?null:Number(input.stock);if(!name||!category||!unit||!['store','restaurant'].includes(input.section)||!(price===null||Number.isFinite(price)&&price>=0&&price<=100000000&&Math.abs(price*100-Math.round(price*100))<0.00001)||!(stock===null||Number.isInteger(stock)&&stock>=0&&stock<=1000000))throw Error('Enter a name, category, unit and valid price/stock');return {id,name,category,unit,description,section:input.section,price,stock,active:input.active!==false,imageVersion:previous?.imageVersion||null,updatedAt:new Date().toISOString()}}
+function product(input,previous,id){const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';const name=clean(input.name,100),category=clean(input.category,80),unit=clean(input.unit,60),description=clean(input.description,500);const price=input.price===null||input.price===''?null:Number(input.price);const stock=input.stock===null||input.stock===''||input.stock===undefined?null:Number(input.stock);if(!name||!category||!unit||!['store','restaurant'].includes(input.section)||!(price===null||Number.isFinite(price)&&price>=0&&price<=100000000&&Math.abs(price*100-Math.round(price*100))<0.00001)||!(stock===null||Number.isInteger(stock)&&stock>=0&&stock<=1000000))throw Error('Enter a name, category, unit and valid price/stock');return {id,name,category,unit,description,section:input.section,price,stock,active:input.active!==false,icon:previous?.icon??null,tag:previous?.tag??null,imageVersion:previous?.imageVersion||null,updatedAt:new Date().toISOString()}}
+const DEFAULT_DELIVERY={enabled:true,zones:[{name:'UNN campus & Hilltop Gate',fee:500},{name:'Nsukka town',fee:1000},{name:'Outside Nsukka',fee:null}],minOrder:null,freeFrom:null,prepNote:'Hot meals are cooked to order, so they take longer than groceries.',note:'A rider confirms the fee with you before your order leaves the store.'};
+function deliverySettings(input){
+ const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
+ const money=(v,max)=>{if(v===null||v===''||v===undefined)return null;const n=Number(v);if(!Number.isFinite(n)||n<0||n>max||Math.abs(n*100-Math.round(n*100))>0.00001)throw Error('Enter delivery amounts in naira, 0 or more');return n};
+ const zones=Array.isArray(input.zones)?input.zones:[];
+ if(zones.length>12)throw Error('Use at most 12 delivery areas');
+ const list=zones.map(z=>{const name=clean(z?.name,40);if(!name)throw Error('Give every delivery area a name');return {name,fee:money(z?.fee,1000000)}});
+ if(new Set(list.map(z=>z.name.toLowerCase())).size!==list.length)throw Error('Each delivery area needs a different name');
+ return {enabled:input.enabled!==false,zones:list,minOrder:money(input.minOrder,100000000),freeFrom:money(input.freeFrom,100000000),prepNote:clean(input.prepNote,200),note:clean(input.note,200)};
+}
 function photoData(s){if(typeof s!=='string'||s.length>800000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(s))throw Error('Use a JPEG image under 600 KB');const raw=atob(s.split(',')[1]);if(raw.length>600000||raw.length<4||raw.charCodeAt(0)!==255||raw.charCodeAt(1)!==216||raw.charCodeAt(2)!==255||raw.charCodeAt(raw.length-2)!==255||raw.charCodeAt(raw.length-1)!==217)throw Error('Invalid JPEG image');return s}
 export class BosalCatalog {
  constructor(ctx){this.storage=ctx.storage}
@@ -55,19 +65,48 @@ export class BosalCatalog {
 
  if(p==='/ready')return json({ready:!!(await this.storage.get('initialized'))});
  if(p==='/init'&&req.method==='POST'){const seed=await body(req);await this.storage.transaction(async tx=>{if(await tx.get('initialized'))return;const items=seed.offerings.map((x,i)=>({...x,id:'seed-'+i,active:true,stock:null,imageVersion:null,updatedAt:null}));await tx.put('items',items);await tx.put('initialized',true)});return json({ok:true})}
- if(p==='/catalog'||p==='/admin'){const items=await this.storage.get('items')||[];if(p==='/admin')return json({items,activity:await this.storage.get('activity')||[]});return json({offerings:items.filter(x=>x.active),managed:true})}
+ if(p==='/catalog'||p==='/admin'){const items=await this.storage.get('items')||[],delivery=await this.storage.get('delivery')||DEFAULT_DELIVERY;if(p==='/admin')return json({items,activity:await this.storage.get('activity')||[],delivery});return json({offerings:items.filter(x=>x.active),managed:true,delivery})}
  if(p.startsWith('/image/')||p.startsWith('/private-image/')){const privateImage=p.startsWith('/private-image/');const id=p.slice(privateImage?15:7);const items=await this.storage.get('items')||[];const item=items.find(x=>x.id===id&&(privateImage||x.active));if(!item?.imageVersion)return err('Photo not found',404);const data=await this.storage.get('image:'+id);if(!data)return err('Photo not found',404);const raw=atob(data.split(',')[1]);return new Response(Uint8Array.from(raw,c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff','Cache-Control':privateImage?'no-store':'public, max-age=60'}})}
 
  if(p==='/bulk'&&req.method==='POST'){
-  const input=await body(req,50000),changes=input.changes;
-  if(!Array.isArray(changes)||changes.length<1||changes.length>100||!['price','stock','active'].includes(input.field))return err('Select 1–100 items and a valid action');
-  const field=input.field,value=input.value;
-  if(field==='active'?typeof value!=='boolean':field==='stock'?!(value===null||Number.isInteger(value)&&value>=0&&value<=1000000):!(value===null||typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=100000000&&Math.abs(value*100-Math.round(value*100))<0.00001))return err('Invalid value');
-  const ids=new Set(changes.map(c=>c?.id));if(ids.size!==changes.length||changes.some(c=>!c||typeof c.id!=='string'||!('expectedUpdatedAt'in c)))return err('Invalid product selection');
+  const input=await body(req,200000),changes=input.changes,field=input.field;
+  if(!Array.isArray(changes)||changes.length<1||changes.length>500||!['price','stock','active'].includes(field))return err('Select 1-500 items and a valid action');
+  // Either one value for every item, or a value carried on each change (percentage changes, spreadsheet import).
+  const perItem=input.value===undefined;
+  const valid=v=>field==='active'?typeof v==='boolean':field==='stock'?(v===null||Number.isInteger(v)&&v>=0&&v<=1000000):(v===null||typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100000000&&Math.abs(v*100-Math.round(v*100))<0.00001);
+  if(!perItem&&!valid(input.value))return err('Invalid value');
+  const ids=new Set(changes.map(c=>c?.id));
+  if(ids.size!==changes.length||changes.some(c=>!c||typeof c.id!=='string'||!('expectedUpdatedAt'in c)||(perItem&&!valid(c.value))))return err('Invalid product selection or value');
+  const valueFor=new Map(changes.map(c=>[c.id,perItem?c.value:input.value]));
   return this.storage.transaction(async tx=>{const items=await tx.get('items')||[],byId=new Map(items.map(p=>[p.id,p]));
    for(const c of changes){const p=byId.get(c.id);if(!p||p.updatedAt!==c.expectedUpdatedAt)return err('One or more products changed. Reload before editing.',409)}
-   const now=new Date().toISOString(),next=items.map(p=>ids.has(p.id)?{...p,[field]:value,updatedAt:now}:p);
-   const activity=await tx.get('activity')||[];activity.unshift({message:'Bulk '+field+' update for '+ids.size+' products',time:now,actor:input.actor||'Owner'});await tx.put('activity',activity.slice(0,100));await tx.put('items',next);return json({ok:true,count:ids.size})});
+   const now=new Date().toISOString(),next=items.map(p=>ids.has(p.id)?{...p,[field]:valueFor.get(p.id),updatedAt:now}:p);
+   const activity=await tx.get('activity')||[];activity.unshift({message:(perItem?'Changed '+field+' on ':'Bulk '+field+' update for ')+ids.size+' products',time:now,actor:input.actor||'Owner'});await tx.put('activity',activity.slice(0,100));await tx.put('items',next);return json({ok:true,count:ids.size})});
+ }
+
+ // Spreadsheet import: price, stock and visibility for many products in one atomic pass.
+ if(p==='/import'&&req.method==='POST'){
+  const input=await body(req,500000),rows=input.rows;
+  if(!Array.isArray(rows)||rows.length<1||rows.length>1000)return err('Import between 1 and 1000 rows');
+  const priceOK=v=>v===null||typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100000000&&Math.abs(v*100-Math.round(v*100))<0.00001;
+  const stockOK=v=>v===null||Number.isInteger(v)&&v>=0&&v<=1000000;
+  const ids=new Set(rows.map(r=>r?.id));
+  if(ids.size!==rows.length)return err('The same product appears twice in the file');
+  for(const r of rows){if(!r||typeof r.id!=='string'||!('expectedUpdatedAt'in r))return err('Invalid row in the file');
+   if('price'in r&&!priceOK(r.price))return err('Invalid price in the file');
+   if('stock'in r&&!stockOK(r.stock))return err('Invalid stock quantity in the file');
+   if('active'in r&&typeof r.active!=='boolean')return err('Invalid visibility in the file')}
+  return this.storage.transaction(async tx=>{const items=await tx.get('items')||[],byId=new Map(items.map(p=>[p.id,p]));
+   for(const r of rows){const p=byId.get(r.id);if(!p)return err('The file refers to a product that no longer exists. Download a fresh list.',409);if(p.updatedAt!==r.expectedUpdatedAt)return err('Products changed since you downloaded the list. Download a fresh one.',409)}
+   const now=new Date().toISOString(),byRow=new Map(rows.map(r=>[r.id,r]));
+   const next=items.map(p=>{const r=byRow.get(p.id);if(!r)return p;const u={...p,updatedAt:now};if('price'in r)u.price=r.price;if('stock'in r)u.stock=r.stock;if('active'in r)u.active=r.active;return u});
+   const activity=await tx.get('activity')||[];activity.unshift({message:'Imported prices and stock for '+rows.length+' products',time:now,actor:input.actor||'Owner'});await tx.put('activity',activity.slice(0,100));await tx.put('items',next);return json({ok:true,count:rows.length})});
+ }
+
+ if(p==='/save-settings'&&req.method==='POST'){
+  const input=await body(req,20000),delivery=deliverySettings(input.delivery||{});
+  await this.storage.transaction(async tx=>{await tx.put('delivery',delivery);const activity=await tx.get('activity')||[];activity.unshift({message:'Updated delivery areas and fees',time:new Date().toISOString(),actor:input.actor||'Owner'});await tx.put('activity',activity.slice(0,100))});
+  return json({ok:true,delivery});
  }
 
  if(p==='/save'||p==='/delete'){
@@ -113,7 +152,7 @@ export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname;
    const res=await auth.fetch('https://catalog.internal/auth/password',{method:'POST',body:JSON.stringify({current:input.current,next:input.next,tokenHash:await digest(value)})});return res.ok?json({ok:true},200,{'Set-Cookie':cookie('',0)}):res;
  }
 
- const routes={'GET /api/catalog':'/catalog','GET /api/owner/products':'/admin','POST /api/owner/save':'/save','POST /api/owner/delete':'/delete','POST /api/owner/bulk':'/bulk'};let target=routes[req.method+' '+p];if(req.method==='GET'&&/^\/api\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target=p.slice(4);if(req.method==='GET'&&/^\/api\/owner\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target='/private-image/'+p.split('/').pop();if(!target)return err('Not found',404);
+ const routes={'GET /api/catalog':'/catalog','GET /api/owner/products':'/admin','POST /api/owner/save':'/save','POST /api/owner/delete':'/delete','POST /api/owner/bulk':'/bulk','POST /api/owner/import':'/import','POST /api/owner/settings':'/save-settings'};let target=routes[req.method+' '+p];if(req.method==='GET'&&/^\/api\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target=p.slice(4);if(req.method==='GET'&&/^\/api\/owner\/image\/(?:seed-\d+|[a-f0-9-]{36})$/.test(p))target='/private-image/'+p.split('/').pop();if(!target)return err('Not found',404);
  const stub=env.CATALOG.get(env.CATALOG.idFromName('bosal-main-catalogue'));await init(req,env,stub);return stub.fetch('https://catalog.internal'+target,{method:req.method,...(req.method==='POST'?{body:JSON.stringify({... (staffInput??await body(req)),actor})}:{})})
  }catch(e){return err(e instanceof SyntaxError?'Invalid request':'Catalogue service unavailable',e instanceof SyntaxError?400:503)}
 }};

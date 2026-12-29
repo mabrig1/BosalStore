@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import worker,{BosalCatalog,setupCodeMatches} from '../worker/index.js';import {readFileSync} from 'node:fs';
+import test from 'node:test';import assert from 'node:assert/strict';import worker,{BosalCatalog,setupCodeMatches} from '../worker/index.js';import {canCatalog} from '../worker/accounts.js';import {readFileSync} from 'node:fs';
 class Storage{constructor(){this.map=new Map()}async get(k){return structuredClone(this.map.get(k))}async put(k,v){this.map.set(k,structuredClone(v))}async delete(k){this.map.delete(k)}async transaction(fn){return fn(this)}}
 function setup(){const objects=new Map();return {OWNER_EMAIL:'owner@example.com',OWNER_SETUP_CODE:'test-setup-code-1234567890123456',CATALOG:{idFromName:x=>x,get:id=>{if(!objects.has(id))objects.set(id,new BosalCatalog({storage:new Storage()}));return {fetch:(u,opts)=>objects.get(id).fetch(new Request(u,opts))}}},ASSETS:{fetch:async()=>new Response(readFileSync('public/active-client.json','utf8'))}}}
 const origin='https://bosalstore.online';
@@ -60,3 +60,53 @@ test('owner setup needs only the setup code, never expires, and honours a pinned
  assert.equal(await setupCodeMatches(pinned,'owner@example.com',code),true);
  assert.equal(await setupCodeMatches(pinned,'stranger@example.com',code),false);
  assert.equal(await setupCodeMatches({OWNER_EMAIL:'not-an-email',OWNER_SETUP_CODE:code},'owner@example.com',code),false)});
+
+test('per-item prices, and spreadsheet import of price, stock and visibility',async()=>{const env=setup(),login=await registerAndLogin(env),c=login.headers.get('Set-Cookie').split(';')[0];
+ const get=async()=>(await(await request(env,'/api/owner/products',undefined,c)).json()).items;
+ let items=await get();const a=items[0],b=items[1];
+ const r=await request(env,'/api/owner/bulk',{field:'price',changes:[{id:a.id,expectedUpdatedAt:a.updatedAt,value:1111},{id:b.id,expectedUpdatedAt:b.updatedAt,value:2222}]},c);
+ assert.equal(r.status,200);assert.equal((await r.json()).count,2);
+ items=await get();assert.equal(items.find(x=>x.id===a.id).price,1111);assert.equal(items.find(x=>x.id===b.id).price,2222);
+ const a2=items.find(x=>x.id===a.id);
+ assert.equal((await request(env,'/api/owner/bulk',{field:'price',changes:[{id:a2.id,expectedUpdatedAt:a2.updatedAt,value:-1}]},c)).status,400);
+ assert.equal((await request(env,'/api/owner/import',{rows:[{id:a2.id,expectedUpdatedAt:a2.updatedAt,price:3333,stock:7,active:false}]})).status,401);
+ assert.equal((await request(env,'/api/owner/import',{rows:[{id:a2.id,expectedUpdatedAt:a2.updatedAt,price:3333,stock:7,active:false}]},c)).status,200);
+ items=await get();const a3=items.find(x=>x.id===a2.id);
+ assert.equal(a3.price,3333);assert.equal(a3.stock,7);assert.equal(a3.active,false);
+ assert.equal((await request(env,'/api/owner/import',{rows:[{id:a3.id,expectedUpdatedAt:a2.updatedAt,price:10}]},c)).status,409);
+ assert.equal((await request(env,'/api/owner/import',{rows:[{id:'seed-999999',expectedUpdatedAt:null,price:10}]},c)).status,409);
+ assert.equal((await request(env,'/api/owner/import',{rows:[{id:a3.id,expectedUpdatedAt:a3.updatedAt,price:1.234}]},c)).status,400);
+ assert.equal((await request(env,'/api/owner/import',{rows:[{id:a3.id,expectedUpdatedAt:a3.updatedAt,stock:2.5}]},c)).status,400);
+ assert.equal((await request(env,'/api/owner/import',{rows:[]},c)).status,400);
+ assert.equal((await get()).find(x=>x.id===a3.id).price,3333)});
+
+test('owner sets the delivery areas and fees that customers see',async()=>{const env=setup(),login=await registerAndLogin(env),c=login.headers.get('Set-Cookie').split(';')[0];
+ const before=await(await request(env,'/api/catalog')).json();
+ assert.equal(before.delivery.enabled,true);assert.ok(before.delivery.zones.length>0);
+ assert.equal((await request(env,'/api/owner/settings',{delivery:{zones:[{name:'Town',fee:800}]}})).status,401);
+ for(const bad of [{zones:[{name:'',fee:800}]},{zones:[{name:'A',fee:-5}]},{zones:[{name:'A',fee:1},{name:'a',fee:2}]},{zones:Array.from({length:13},(x,i)=>({name:'Z'+i,fee:1}))},{zones:[{name:'A',fee:1}],minOrder:'abc'}])
+  assert.equal((await request(env,'/api/owner/settings',{delivery:bad},c)).status,400);
+ const saved=await request(env,'/api/owner/settings',{delivery:{enabled:true,zones:[{name:'Hilltop',fee:500},{name:'Far villages',fee:null}],minOrder:2000,freeFrom:20000,prepNote:'Hot meals take longer',note:'Rider confirms the fee'}},c);
+ assert.equal(saved.status,200);
+ const after=await(await request(env,'/api/catalog')).json();
+ assert.deepEqual(after.delivery.zones,[{name:'Hilltop',fee:500},{name:'Far villages',fee:null}]);
+ assert.equal(after.delivery.minOrder,2000);assert.equal(after.delivery.freeFrom,20000);
+ const admin=await(await request(env,'/api/owner/products',undefined,c)).json();
+ assert.equal(admin.delivery.zones.length,2);
+ assert.equal((await request(env,'/api/owner/settings',{delivery:{enabled:false,zones:[]}},c)).status,200);
+ assert.equal((await(await request(env,'/api/catalog')).json()).delivery.enabled,false)});
+
+test('editing a product keeps the icon the storefront falls back to',async()=>{const env=setup(),login=await registerAndLogin(env),c=login.headers.get('Set-Cookie').split(';')[0];
+ const items=(await(await request(env,'/api/owner/products',undefined,c)).json()).items,p=items.find(x=>x.icon);
+ assert.ok(p,'seed products carry an icon');
+ assert.equal((await request(env,'/api/owner/save',{...p,expectedUpdatedAt:p.updatedAt,price:999},c)).status,200);
+ const after=(await(await request(env,'/api/owner/products',undefined,c)).json()).items.find(x=>x.id===p.id);
+ assert.equal(after.icon,p.icon);assert.equal(after.price,999)});
+
+test('role permissions cover the import and delivery endpoints',()=>{
+ assert.equal(canCatalog('manager','/api/owner/settings','POST'),true);
+ assert.equal(canCatalog('catalog_editor','/api/owner/settings','POST'),false);
+ assert.equal(canCatalog('catalog_editor','/api/owner/import','POST'),true);
+ assert.equal(canCatalog('inventory_clerk','/api/owner/import','POST'),false);
+ assert.equal(canCatalog('inventory_clerk','/api/owner/settings','POST'),false);
+ assert.equal(canCatalog('inventory_clerk','/api/owner/bulk','POST',{field:'stock'}),true)});
