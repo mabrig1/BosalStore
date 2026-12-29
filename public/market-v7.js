@@ -180,6 +180,8 @@
     items = [],
     cart = {},
     order = null,
+    delivery = null,
+    method = '',
     proofURL = null;
   async function openPhotoGallery(button, key) {
     const selected = photos[key];
@@ -361,7 +363,7 @@
       '<section class="department-block" aria-labelledby="dept-title"><div class="section-heading"><div><span class="eyebrow">Find what you need</span><h2 id="dept-title">Shop by department</h2></div><a class="text-link" href="#catalog" data-nav="Supermarket">View all groceries →</a></div><div class="departments" id="department-links"></div></section>' +
       '<section class="promo-pair" aria-label="Featured"><a class="promo promo-kitchen" href="#catalog" data-nav="Restaurant"><div class="promo-copy"><span class="eyebrow">From the BOSAL kitchen</span><h2>Hot meals, made the Nigerian way.</h2><p>Jollof and fried rice, soups and swallow, grills and breakfast pastries.</p><span class="btn light">See the menu →</span></div><img src="/hero-meals.webp" alt="" loading="lazy" decoding="async" width="1280" height="853"></a><a class="promo promo-pantry" href="#catalog" data-nav="Supermarket" data-cat="Rice, Pasta & Grains"><div class="promo-copy"><span class="eyebrow">Stock up the cupboard</span><h2>Rice, oil, beans &amp; more.</h2><p>Everyday pantry staples for the family and the hostel.</p><span class="btn">Shop pantry →</span></div><img src="/grocery-basket.webp" alt="" loading="lazy" decoding="async" width="800" height="800"></a></section>' +
       '<section id="catalog" aria-labelledby="catalog-heading"><div class="section-heading catalog-heading"><div><span class="eyebrow">The BOSAL market</span><h2 id="catalog-heading">Supermarket</h2></div><div class="tabs department-tabs" id="sections" aria-label="Departments"></div></div><div class="catalog-layout"><aside class="category-panel"><h3>Categories</h3><div class="tabs categories" id="categories" aria-label="Product categories"></div></aside><div class="catalog-content"><div class="tools catalog-tools"><label class="search-wrap"><span class="sr-only">Search the catalogue</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="query" type="search" placeholder="Search rice, drinks, meals…"></label><select id="sort" aria-label="Sort items"><option value="featured">Featured</option><option value="az">Name A–Z</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></div><p id="count" aria-live="polite"></p><div class="grid catalog" id="products"></div><div class="more-wrap"><button id="more" class="secondary action">Load more products</button></div></div></div></section>' +
-      '<section class="delivery-strip"><div class="delivery-intro"><span class="eyebrow">From store to door</span><h2>See how delivery will work.</h2><p>Try the sample basket, rider dispatch and camera-based proof of delivery. This is a simulation — no real orders yet.</p><div class="delivery-actions"><button id="try-delivery" class="btn light">Open basket</button><a class="btn ghost" href="/delivery/">Delivery demo →</a></div></div><ol class="steps"><li><span>1</span><strong>Fill your basket</strong><small>Groceries and meals together</small></li><li><span>2</span><strong>BOSAL confirms</strong><small>Availability and delivery fee</small></li><li><span>3</span><strong>Rider delivers</strong><small>With photo proof at your door</small></li></ol></section>' +
+      '<section class="delivery-strip"><div class="delivery-intro"><span class="eyebrow">From store to door</span><h2>See how delivery will work.</h2><p>Try the sample basket, rider dispatch and camera-based proof of delivery. This is a simulation — no real orders yet.</p><div class="delivery-actions"><button id="try-delivery" class="btn light">Open basket</button><a class="btn ghost" href="/delivery/">Delivery demo →</a></div><div id="delivery-zones" class="delivery-zones"></div></div><ol class="steps"><li><span>1</span><strong>Fill your basket</strong><small>Groceries and meals together</small></li><li><span>2</span><strong>BOSAL confirms</strong><small>Availability and delivery fee</small></li><li><span>3</span><strong>Rider delivers</strong><small>With photo proof at your door</small></li></ol></section>' +
       '<section class="visit" aria-labelledby="visit-title"><div><span class="eyebrow">Visit the store</span><h2 id="visit-title">Find us at Hilltop Gate.</h2><ul class="visit-list"><li>' +
       icon.pin +
       '<span>Hilltop Gate, University of Nigeria, Nsukka, Enugu State</span></li><li>' +
@@ -558,6 +560,61 @@
     renderCart();
     if (!checkout.open) checkout.showModal();
   }
+
+  const naira = (n) => '₦' + Number(n).toLocaleString('en-NG');
+  // Delivery areas and fees come from the owner dashboard, never hardcoded here.
+  function deliveryChoices() {
+    const list = [];
+    if (delivery && delivery.enabled !== false)
+      for (const z of delivery.zones || [])
+        list.push({
+          label: 'Delivery — ' + z.name,
+          hint: z.fee === null ? 'fee on enquiry' : naira(z.fee),
+          fee: z.fee,
+        });
+    list.push({ label: 'Store pickup', hint: 'no fee', fee: 0 });
+    return list;
+  }
+  function renderDeliveryZones() {
+    const box = document.querySelector('#delivery-zones');
+    if (!box) return;
+    if (!delivery) {
+      box.innerHTML = '';
+      return;
+    }
+    if (delivery.enabled === false) {
+      box.innerHTML =
+        '<p class="delivery-zones-note">Delivery is paused at the moment — collect your order at the store.</p>';
+      return;
+    }
+    const zones = delivery.zones || [];
+    const extras = [];
+    if (delivery.minOrder != null)
+      extras.push('Smallest delivery order: ' + naira(delivery.minOrder));
+    if (delivery.freeFrom != null)
+      extras.push('Free delivery from ' + naira(delivery.freeFrom));
+    if (delivery.prepNote) extras.push(esc(delivery.prepNote));
+    if (delivery.note) extras.push(esc(delivery.note));
+    box.innerHTML =
+      (zones.length
+        ? '<ul class="delivery-zone-list">' +
+          zones
+            .map(
+              (z) =>
+                '<li><span>' +
+                esc(z.name) +
+                '</span><strong>' +
+                (z.fee === null ? 'On enquiry' : naira(z.fee)) +
+                '</strong></li>',
+            )
+            .join('') +
+          '</ul>'
+        : '') +
+      (extras.length
+        ? '<p class="delivery-zones-note">' + extras.join(' · ') + '</p>'
+        : '');
+  }
+
   function renderCart() {
     const selected = items.filter((p) => cart[p.id]);
     const total = selected.reduce(
@@ -589,6 +646,20 @@
         )
         .join('') || '<p>Your sample basket is empty.</p>';
     const j = document.querySelector('#journey');
+    const choices = deliveryChoices();
+    const chosen = choices.find((c) => c.label === method) || choices[0];
+    const freeApplied =
+      chosen.fee !== null &&
+      chosen.fee > 0 &&
+      delivery &&
+      delivery.freeFrom != null &&
+      total >= delivery.freeFrom;
+    const fee = chosen.fee === null ? null : freeApplied ? 0 : chosen.fee;
+    const belowMinimum =
+      chosen.fee !== 0 &&
+      delivery &&
+      delivery.minOrder != null &&
+      total < delivery.minOrder;
     if (!order) {
       j.innerHTML =
         (id === 'bosal'
@@ -596,9 +667,44 @@
             (!selected.length ? 'disabled' : '') +
             '>Send basket to delivery control centre</button></p>'
           : '') +
-        '<p>Test data only. No contact details required. Delivery fee is confirmed by merchant in a real deployment.</p><div class="tools"><select id="method" aria-label="Delivery method"><option>Doorstep delivery</option><option>Store pickup</option></select><button id="start-order" ' +
+        '<p>Test data only. No contact details required.</p><div class="tools"><select id="method" aria-label="Delivery method">' +
+        choices
+          .map(
+            (c, i) =>
+              '<option value="' +
+              i +
+              '"' +
+              (c === chosen ? ' selected' : '') +
+              '>' +
+              esc(c.label) +
+              ' \u00b7 ' +
+              esc(c.hint) +
+              '</option>',
+          )
+          .join('') +
+        '</select><button id="start-order" ' +
         (!selected.length ? 'disabled' : '') +
-        '>Create sample order</button></div>';
+        '>Create sample order</button></div>' +
+        '<p class="cart-fee">' +
+        (fee === null
+          ? 'Delivery fee for this area is agreed with you before the rider leaves.'
+          : 'Delivery fee: ' +
+            naira(fee) +
+            (freeApplied ? ' (free at this order value)' : '') +
+            ' \u00b7 Estimated total: \u20a6' +
+            (total + fee).toLocaleString('en-NG')) +
+        (belowMinimum
+          ? '<br>Add ' +
+            naira(delivery.minOrder - total) +
+            ' more to reach the smallest delivery order.'
+          : '') +
+        '</p>';
+      const picker = j.querySelector('#method');
+      if (picker)
+        picker.onchange = () => {
+          method = choices[Number(picker.value)]?.label || '';
+          renderCart();
+        };
       return;
     }
     const steps = order.repair
@@ -767,7 +873,7 @@
         ref: 'DEMO-' + Math.random().toString(36).slice(2, 9).toUpperCase(),
         stage: 0,
         repair: items.some((p) => cart[p.id] && p.section === 'Phone Repairs'),
-        method: document.querySelector('#method').value,
+        method: method || deliveryChoices()[0].label,
       };
       renderCart();
     } else if (b.id === 'advance') {
@@ -823,6 +929,7 @@
         section: p.section === 'restaurant' ? 'Restaurant' : 'Supermarket',
         photo: bosalPhoto(p),
       }));
+      delivery = j.delivery || null;
       try {
         const saved = JSON.parse(
           sessionStorage.getItem('bosal-retail-cart') || '{}',
@@ -834,6 +941,7 @@
         }
       } catch {}
       storePage();
+      renderDeliveryZones();
     } catch {
       app.replaceChildren();
       const h = document.createElement('h1');
