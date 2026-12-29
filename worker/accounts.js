@@ -1,4 +1,6 @@
 // Separate identities: owner remains in legacy owner auth; staff and customers use an isolated directory.
+// Staff accounts are created outright by the owner with a temporary password. The employee is blocked from
+// every staff power until they replace that password with one the owner does not know.
 export const STAFF_ROLES=['manager','catalog_editor','inventory_clerk'];
 const norm=v=>typeof v==='string'?v.trim().toLowerCase():'';
 const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
@@ -11,7 +13,7 @@ function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.le
 async function hash(password,salt){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:100000,hash:'SHA-256'},key,256))}
 const json=(d,status=200,headers={})=>Response.json(d,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 const err=(error,status=400)=>json({error},status);
-const publicUser=a=>({email:a.email,name:a.name,role:a.role,active:a.active});
+const publicUser=a=>({email:a.email,name:a.name,role:a.role,active:a.active,mustChange:!!a.mustChange});
 const cookie=(t,age)=>'__Host-bosal_account='+t+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age;
 const cookieToken=req=>(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-bosal_account=([a-f0-9]{64})(?:;|$)/)?.[1];
 const validCode=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -24,29 +26,62 @@ export async function accountStore(storage,req){
  if(p==='/accounts/team'){
    const team=await storage.get('team')||[];
    const rows=await Promise.all(team.map(e=>storage.get('account:'+e)));
-   return json({members:rows.filter(Boolean).map(a=>({...publicUser(a),pending:!a.hash,inviteExpires:a.inviteExpires||null}))});
+   return json({members:rows.filter(Boolean).map(publicUser)});
  }
- if(p==='/accounts/invite'){
-   if(!emailOK(email)||!STAFF_ROLES.includes(input.role))return err('Valid staff email and role required');
-   const code=random(),codeHash=await sha(code);
-   return storage.transaction(async tx=>{const existing=await tx.get(key),team=await tx.get('team')||[];if(existing?.hash)return err('Account already exists. Manage existing staff or use another email.',409);if(existing&&existing.role==='customer')return err('Email is already reserved for a customer account',409);if(!team.includes(email)&&team.length>=100)return err('Staff account limit reached');await tx.put(key,{email,name:cleanName(input.name),role:input.role,active:true,version:1,inviteHash:codeHash,inviteExpires:now+604800000});if(!team.includes(email))await tx.put('team',[...team,email]);return json({code,expires:now+604800000},201)});
+ // Owner creates the employee account outright and hands over the temporary password in person.
+ if(p==='/accounts/create'){
+   const name=cleanName(input.name);
+   if(!emailOK(email)||!STAFF_ROLES.includes(input.role)||!name||!passwordOK(input.password))return err('Enter the employee name, a valid email, a role and a temporary password of 12-128 characters');
+   const salt=random(),passwordHash=await hash(input.password,salt);
+   return storage.transaction(async tx=>{const existing=await tx.get(key),team=await tx.get('team')||[];
+    if(existing)return err(existing.role==='customer'?'That email already belongs to a customer account':'That employee already has an account. Use Reset password instead.',409);
+    if(team.length>=100)return err('Staff account limit reached');
+    await tx.put(key,{email,name,role:input.role,active:true,version:1,salt,hash:passwordHash,mustChange:true});
+    await tx.put('team',[...team,email]);return json({ok:true},201)});
+ }
+ // Owner issues a fresh temporary password; every existing session for that employee is dropped.
+ if(p==='/accounts/reset'){
+   if(!emailOK(email)||!passwordOK(input.password))return err('Choose a temporary password of 12-128 characters');
+   const salt=random(),passwordHash=await hash(input.password,salt);
+   return storage.transaction(async tx=>{const a=await tx.get(key);if(!a||!STAFF_ROLES.includes(a.role))return err('Staff account not found',404);
+    if(a.sessionHash)await tx.delete('session:'+a.sessionHash);
+    await tx.put(key,{...a,salt,hash:passwordHash,mustChange:true,sessionHash:null,version:a.version+1});return json({ok:true})});
  }
  if(p==='/accounts/role'){
    if(!emailOK(email)||typeof input.active!=='boolean'||!STAFF_ROLES.includes(input.role))return err('Invalid role or status');
-   return storage.transaction(async tx=>{const a=await tx.get(key);if(!a||!STAFF_ROLES.includes(a.role))return err('Staff account not found',404);await tx.put(key,{...a,role:input.role,active:input.active,version:a.version+1,...(!input.active?{inviteHash:null,inviteExpires:null}:{})});return json({ok:true})});
+   return storage.transaction(async tx=>{const a=await tx.get(key);if(!a||!STAFF_ROLES.includes(a.role))return err('Staff account not found',404);
+    if(a.sessionHash)await tx.delete('session:'+a.sessionHash);
+    await tx.put(key,{...a,role:input.role,active:input.active,sessionHash:null,version:a.version+1});return json({ok:true})});
+ }
+ // Employee replaces the owner-issued password with one only they know; the current session ends.
+ if(p==='/accounts/password'){
+   if(!validCode(input.sessionHash))return err('Sign in first',401);
+   if(!passwordOK(input.current)||!passwordOK(input.next)||input.current===input.next)return err('Choose a different password of 12-128 characters');
+   const s=await storage.get('session:'+input.sessionHash);
+   if(!s||s.expires<=now)return err('Sign in first',401);
+   const a=await storage.get('account:'+s.email);
+   if(!a?.active||a.version!==s.version||!equal(a.sessionHash||'',input.sessionHash))return err('Sign in first',401);
+   if(!equal(await hash(input.current,a.salt),a.hash))return err('Current password is incorrect',401);
+   const salt=random(),passwordHash=await hash(input.next,salt);
+   return storage.transaction(async tx=>{const current=await tx.get('account:'+s.email);if(!current||current.version!==a.version)return err('Sign in again',401);
+    await tx.delete('session:'+input.sessionHash);
+    await tx.put('account:'+s.email,{...current,salt,hash:passwordHash,mustChange:false,sessionHash:null,version:current.version+1});return json({ok:true})});
  }
  if(p==='/accounts/customer-start'){
    if(!emailOK(email))return err('Valid email required');
    const code=random(),codeHash=await sha(code);
    return storage.transaction(async tx=>{const existing=await tx.get(key);if(existing)return json({sent:false});const previous=await tx.get('verify:'+email);if(previous&&previous.sentAt>now-60000)return json({sent:false});const day=new Date(now).toISOString().slice(0,10),budget=await tx.get('mail-budget');const count=budget?.day===day?budget.count:0;if(count>=50)return json({sent:false});await tx.put('mail-budget',{day,count:count+1});await tx.put('verify:'+email,{hash:codeHash,expires:now+1800000,sentAt:now});return json({sent:true,code})});
  }
+ // Customer self-registration only. Staff never self-register; the owner creates their accounts.
  if(p==='/accounts/claim'){
-   const name=cleanName(input.name);if(!emailOK(email)||!passwordOK(input.password)||!validCode(input.code)||!name||!['staff','customer'].includes(input.kind))return err('Enter your name, email, verification code and a password of 12–128 characters');
-   const codeHash=await sha(input.code),existing=await storage.get(key),pending=await storage.get('verify:'+email);
-   const valid=input.kind==='staff'?existing&&STAFF_ROLES.includes(existing.role)&&existing.active&&!existing.hash&&existing.inviteExpires>now&&equal(existing.inviteHash,codeHash):!existing&&pending?.expires>now&&equal(pending.hash,codeHash);
-   if(!valid)return err('Invalid or expired registration code',403);
-   const salt=random(),passwordHash=await hash(input.password,salt);
-   return storage.transaction(async tx=>{const a=await tx.get(key),v=await tx.get('verify:'+email);if(input.kind==='staff'){if(!a||!a.active||a.hash||a.inviteExpires<=Date.now()||!equal(a.inviteHash,codeHash))return err('Invalid or expired invitation',403);await tx.put(key,{email,name,role:a.role,active:true,version:a.version+1,salt,hash:passwordHash})}else{if(a||!v||v.expires<=Date.now()||!equal(v.hash,codeHash))return err('Invalid or expired registration code',403);await tx.put(key,{email,name,role:'customer',active:true,version:1,salt,hash:passwordHash});await tx.delete('verify:'+email)}return json({ok:true},201)});
+   const name=cleanName(input.name);
+   if(!emailOK(email)||!passwordOK(input.password)||!validCode(input.code)||!name)return err('Enter your name, email, verification code and a password of 12-128 characters');
+   const codeHash=await sha(input.code);
+   return storage.transaction(async tx=>{const a=await tx.get(key),v=await tx.get('verify:'+email);
+    if(a||!v||v.expires<=Date.now()||!equal(v.hash,codeHash))return err('Invalid or expired registration code',403);
+    const salt=random(),passwordHash=await hash(input.password,salt);
+    await tx.put(key,{email,name,role:'customer',active:true,version:1,salt,hash:passwordHash});
+    await tx.delete('verify:'+email);return json({ok:true},201)});
  }
  if(p==='/accounts/login'){
    const a=await storage.get(key);
@@ -80,16 +115,18 @@ export async function handleAccount(req,env,isOwner){
  if(p.startsWith('/api/team/')){
    if(!isOwner)return err('Only the business owner can manage staff',403);
    if(p==='/api/team/list'&&m==='GET')return call(env,'team');
-   if(p==='/api/team/invite'&&m==='POST')return call(env,'invite',await limited(req));
+   if(p==='/api/team/create'&&m==='POST')return call(env,'create',await limited(req));
+   if(p==='/api/team/reset'&&m==='POST')return call(env,'reset',await limited(req));
    if(p==='/api/team/role'&&m==='POST')return call(env,'role',await limited(req));
    return err('Not found',404)
  }
  if(m!=='POST')return err('Not found',404);
- if(!['/api/account/login','/api/account/register','/api/account/customer-start'].includes(p))return err('Not found',404);
+ if(!['/api/account/login','/api/account/register','/api/account/customer-start','/api/account/password'].includes(p))return err('Not found',404);
  if(!await rate(req,env,p))return err('Too many attempts. Try again later.',429);
+ if(p.endsWith('/password')){const t=cookieToken(req);if(!t)return err('Sign in first',401);const r=await call(env,'password',{...await limited(req),sessionHash:await sha(t)});return r.ok?json({ok:true},200,{'Set-Cookie':cookie('',0)}):r}
  const input=await limited(req);
  if(p.endsWith('/login')){const r=await call(env,'login',input);if(!r.ok)return r;const d=await r.json();return json({user:d.user},200,{'Set-Cookie':cookie(d.session,28800)})}
- if(p.endsWith('/register')){if(input.kind==='customer'&&!customerSignupEnabled(env))return err('Customer registration is not yet open',503);return call(env,'claim',input)}
+ if(p.endsWith('/register')){if(!customerSignupEnabled(env))return err('Customer registration is not yet open',503);return call(env,'claim',input)}
  if(p.endsWith('/customer-start')){
    if(!customerSignupEnabled(env))return err('Customer registration is not yet open',503);
    const r=await call(env,'customer-start',input);if(!r.ok)return r;const d=await r.json();
