@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import worker,{BosalCatalog,inviteMatches} from '../worker/index.js';import {readFileSync} from 'node:fs';
+import test from 'node:test';import assert from 'node:assert/strict';import worker,{BosalCatalog,setupCodeMatches} from '../worker/index.js';import {readFileSync} from 'node:fs';
 class Storage{constructor(){this.map=new Map()}async get(k){return structuredClone(this.map.get(k))}async put(k,v){this.map.set(k,structuredClone(v))}async delete(k){this.map.delete(k)}async transaction(fn){return fn(this)}}
 function setup(){const objects=new Map();return {OWNER_EMAIL:'owner@example.com',OWNER_SETUP_CODE:'test-setup-code-1234567890123456',CATALOG:{idFromName:x=>x,get:id=>{if(!objects.has(id))objects.set(id,new BosalCatalog({storage:new Storage()}));return {fetch:(u,opts)=>objects.get(id).fetch(new Request(u,opts))}}},ASSETS:{fetch:async()=>new Response(readFileSync('public/active-client.json','utf8'))}}}
 const origin='https://bosalstore.online';
@@ -13,7 +13,50 @@ test('bulk edits are atomic, protected and preserve hidden product photos',async
 const items=await get(),changes=items.slice(0,2).map(p=>({id:p.id,expectedUpdatedAt:p.updatedAt}));assert.equal((await request(env,'/api/owner/bulk',{field:'price',value:1200,changes})).status,401);assert.equal((await request(env,'/api/owner/bulk',{field:'price',value:-1,changes},c)).status,400);const result=await request(env,'/api/owner/bulk',{field:'price',value:1200,changes},c);assert.equal(result.status,200);assert.equal((await result.json()).count,2);assert.deepEqual((await get()).slice(0,2).map(p=>p.price),[1200,1200]);assert.equal((await request(env,'/api/owner/bulk',{field:'stock',value:4,changes},c)).status,409);assert.deepEqual((await get()).slice(0,2).map(p=>p.stock),[null,null]);const p={name:'Private product photo',section:'store',category:'Fruit',unit:'1',price:100,stock:1,active:false,image:'data:image/jpeg;base64,/9j//9k='};assert.equal((await request(env,'/api/owner/save',p,c)).status,200);const item=(await get()).find(x=>x.name===p.name);assert.equal((await request(env,'/api/image/'+item.id)).status,404);assert.equal((await request(env,'/api/owner/image/'+item.id)).status,401);assert.equal((await request(env,'/api/owner/image/'+item.id,undefined,c)).status,200)});
 test('owner changes own password and invalidates existing session',async()=>{const env=setup(),login=await registerAndLogin(env),c=login.headers.get('Set-Cookie').split(';')[0];assert.equal((await request(env,'/api/owner/password',{current:'wrong-password-123',next:'new-private-password-123'},c)).status,401);assert.equal((await request(env,'/api/owner/password',{current:'test-only-long-password',next:'new-private-password-123'},c)).status,200);assert.equal((await request(env,'/api/owner/products',undefined,c)).status,401);assert.equal((await request(env,'/api/owner/login',{email:env.OWNER_EMAIL,password:'test-only-long-password'})).status,401);assert.equal((await request(env,'/api/owner/login',{email:env.OWNER_EMAIL,password:'new-private-password-123'})).status,200)});
 
-test('owner staff invitations, role enforcement and revocation',async()=>{const env=setup(),login=await registerAndLogin(env),owner=login.headers.get('Set-Cookie').split(';')[0];assert.equal((await request(env,'/api/team/list')).status,403);const email='staff@example.com';const inv=await request(env,'/api/team/invite',{email,name:'Staff',role:'inventory_clerk'},owner);assert.equal(inv.status,201);const {code}=await inv.json();const claim={kind:'staff',email,name:'Staff',code,password:'staff-private-password'};assert.equal((await request(env,'/api/account/register',{...claim,email:'other@example.com'})).status,403);assert.equal((await request(env,'/api/account/register',claim)).status,201);assert.equal((await request(env,'/api/account/register',claim)).status,403);const s=await request(env,'/api/account/login',{email,password:claim.password});assert.equal(s.status,200);const c=s.headers.get('Set-Cookie').split(';')[0];assert.equal((await(await request(env,'/api/owner/access',undefined,c)).json()).role,'inventory_clerk');assert.equal((await request(env,'/api/team/list',undefined,c)).status,403);const items=(await(await request(env,'/api/owner/products',undefined,c)).json()).items;const changes=[{id:items[0].id,expectedUpdatedAt:items[0].updatedAt}];assert.equal((await request(env,'/api/owner/bulk',{field:'price',value:50,changes},c)).status,403);assert.equal((await request(env,'/api/owner/bulk',{field:'stock',value:3,changes},c)).status,200);assert.equal((await request(env,'/api/owner/delete',changes[0],c)).status,403);assert.equal((await request(env,'/api/team/role',{email,role:'catalog_editor',active:false},owner)).status,200);assert.equal((await request(env,'/api/owner/products',undefined,c)).status,401);assert.equal((await request(env,'/api/account/login',{email,password:claim.password})).status,401)});
+test('owner creates staff accounts directly and the temporary password must be replaced',async()=>{const env=setup(),login=await registerAndLogin(env),owner=login.headers.get('Set-Cookie').split(';')[0];
+ assert.equal((await request(env,'/api/team/list')).status,403);
+ const email='staff@example.com',temp='TEMP-only-password-1';
+ assert.equal((await request(env,'/api/team/create',{email,name:'Staff',role:'inventory_clerk',password:'short'},owner)).status,400);
+ assert.equal((await request(env,'/api/team/create',{email,name:'Staff',role:'not_a_role',password:temp},owner)).status,400);
+ assert.equal((await request(env,'/api/team/create',{email,name:'Staff',role:'inventory_clerk',password:temp})).status,403);
+ assert.equal((await request(env,'/api/team/create',{email,name:'Staff',role:'inventory_clerk',password:temp},owner)).status,201);
+ assert.equal((await request(env,'/api/team/create',{email,name:'Staff',role:'manager',password:temp},owner)).status,409);
+ const s=await request(env,'/api/account/login',{email,password:temp});assert.equal(s.status,200);const c=s.headers.get('Set-Cookie').split(';')[0];
+ assert.equal((await(await request(env,'/api/account/me',undefined,c)).json()).user.mustChange,true);
+ assert.equal((await request(env,'/api/owner/products',undefined,c)).status,403);
+ assert.equal((await request(env,'/api/owner/access',undefined,c)).status,403);
+ assert.equal((await request(env,'/api/account/password',{current:temp,next:temp},c)).status,400);
+ assert.equal((await request(env,'/api/account/password',{current:'wrong-password-123',next:'staff-private-password'},c)).status,401);
+ assert.equal((await request(env,'/api/account/password',{current:temp,next:'staff-private-password'},c)).status,200);
+ assert.equal((await request(env,'/api/account/me',undefined,c)).status,401);
+ assert.equal((await request(env,'/api/account/login',{email,password:temp})).status,401);
+ const s2=await request(env,'/api/account/login',{email,password:'staff-private-password'});const c2=s2.headers.get('Set-Cookie').split(';')[0];
+ assert.equal((await(await request(env,'/api/owner/access',undefined,c2)).json()).role,'inventory_clerk');
+ assert.equal((await request(env,'/api/team/list',undefined,c2)).status,403);
+ const items=(await(await request(env,'/api/owner/products',undefined,c2)).json()).items,changes=[{id:items[0].id,expectedUpdatedAt:items[0].updatedAt}];
+ assert.equal((await request(env,'/api/owner/bulk',{field:'price',value:50,changes},c2)).status,403);
+ assert.equal((await request(env,'/api/owner/bulk',{field:'stock',value:3,changes},c2)).status,200);
+ assert.equal((await request(env,'/api/owner/delete',changes[0],c2)).status,403);
+ assert.equal((await request(env,'/api/team/role',{email,role:'manager',active:true},owner)).status,200);
+ assert.equal((await request(env,'/api/owner/products',undefined,c2)).status,401);
+ const s3=await request(env,'/api/account/login',{email,password:'staff-private-password'}),c3=s3.headers.get('Set-Cookie').split(';')[0];
+ assert.equal((await request(env,'/api/owner/delete',{id:items[1].id,expectedUpdatedAt:items[1].updatedAt},c3)).status,200);
+ assert.equal((await request(env,'/api/team/reset',{email,password:'RESET-only-password-2'},owner)).status,200);
+ assert.equal((await request(env,'/api/owner/products',undefined,c3)).status,401);
+ const s4=await request(env,'/api/account/login',{email,password:'RESET-only-password-2'});
+ assert.equal((await(await request(env,'/api/account/me',undefined,s4.headers.get('Set-Cookie').split(';')[0])).json()).user.mustChange,true);
+ assert.equal((await request(env,'/api/team/role',{email,role:'manager',active:false},owner)).status,200);
+ assert.equal((await request(env,'/api/account/login',{email,password:'RESET-only-password-2'})).status,401);
+ const list=await(await request(env,'/api/team/list',undefined,owner)).json();assert.equal(list.members.length,1);assert.equal(list.members[0].active,false);assert.equal(list.members[0].role,'manager')});
+
 test('customer signup cannot be opened without mail and explicit launch flag',async()=>{const env=setup();assert.equal((await(await request(env,'/api/account/config')).json()).customerRegistration,false);assert.equal((await request(env,'/api/account/customer-start',{email:'customer@example.com'})).status,503);assert.equal((await request(env,'/api/account/register',{kind:'customer',email:'customer@example.com',name:'Customer',password:'private-password-123',code:'a'.repeat(64)})).status,503)});
 
-test('handover invitation commitment binds email and private code and expires',async()=>{const email='test-handover@example.com',code='test-only-private-code-0123456789',raw=new TextEncoder().encode(email+'\n'+code),hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',raw))].map(x=>x.toString(16).padStart(2,'0')).join(''),commitment={hash,expires:2000};assert.equal(await inviteMatches({},email,code,1000,commitment),true);assert.equal(await inviteMatches({},'other@example.com',code,1000,commitment),false);assert.equal(await inviteMatches({},email,'different-private-code-0123456789',1000,commitment),false);assert.equal(await inviteMatches({},email,code,2000,commitment),false);assert.equal(await inviteMatches({OWNER_EMAIL:email},email,code,1000,commitment),false)});
+test('owner setup needs only the setup code, never expires, and honours a pinned email',async()=>{const code='test-only-private-code-0123456789';
+ assert.equal(await setupCodeMatches({OWNER_SETUP_CODE:code},'anyone@example.com',code),true);
+ assert.equal(await setupCodeMatches({OWNER_SETUP_CODE:code},'anyone@example.com','different-private-code-0123456789'),false);
+ assert.equal(await setupCodeMatches({},'anyone@example.com',code),false);
+ assert.equal(await setupCodeMatches({OWNER_SETUP_CODE:'too-short-to-use'},'anyone@example.com','too-short-to-use'),false);
+ const pinned={OWNER_EMAIL:'owner@example.com',OWNER_SETUP_CODE:code};
+ assert.equal(await setupCodeMatches(pinned,'owner@example.com',code),true);
+ assert.equal(await setupCodeMatches(pinned,'stranger@example.com',code),false);
+ assert.equal(await setupCodeMatches({OWNER_EMAIL:'not-an-email',OWNER_SETUP_CODE:code},'owner@example.com',code),false)});
